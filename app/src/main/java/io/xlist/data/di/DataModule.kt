@@ -112,6 +112,11 @@ object DataModule {
     @Singleton
     fun provideAListApi(retrofit: Retrofit): AListApi = retrofit.create(AListApi::class.java)
 
+    @Provides
+    @Singleton
+    fun provideWorkManager(@ApplicationContext context: Context): androidx.work.WorkManager =
+        androidx.work.WorkManager.getInstance(context)
+
     /**
      * ExoPlayer 实例（页面级，非单例语义 —— Provider 注入让 ViewModel 每次拿到新实例，
      * 测试可换 fake：ExoPlayer 在 Robolectric 沙箱里 prepare 后内部线程死转）。

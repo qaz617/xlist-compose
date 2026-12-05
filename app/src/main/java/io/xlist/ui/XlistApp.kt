@@ -20,6 +20,7 @@ import io.xlist.ui.audio.AudioPlayerRoute
 import io.xlist.ui.image.ImagePreviewRoute
 import io.xlist.ui.detail.DetailRoute
 import io.xlist.ui.document.DocumentRoute
+import io.xlist.ui.download.DownloadRoute
 import io.xlist.ui.home.HomeRoute
 import io.xlist.ui.player.VideoPlayerRoute
 import io.xlist.ui.settings.settingsScreen
@@ -47,6 +48,9 @@ object Routes {
     /** 文档预览：path/name 同上 */
     const val DOCUMENT = "document/{path}/{name}"
     fun document(path: String, name: String) = "document/${android.net.Uri.encode(path)}/${android.net.Uri.encode(name)}"
+
+    /** 下载管理 */
+    const val DOWNLOADS = "downloads"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -97,6 +101,9 @@ fun XlistApp() {
         }
         composable(Routes.DOCUMENT) { backStackEntry ->
             DocumentRoute(onBack = { navController.popBackStack() })
+        }
+        composable(Routes.DOWNLOADS) {
+            DownloadRoute(onBack = { navController.popBackStack() })
         }
         composable(Routes.VIDEO) { backStackEntry ->
             val path = backStackEntry.arguments?.getString("path")?.let { android.net.Uri.decode(it) } ?: ""

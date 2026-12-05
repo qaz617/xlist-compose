@@ -125,6 +125,7 @@ dependencies {
     testImplementation("androidx.test:core:1.7.0")
     testImplementation("androidx.room:room-testing:2.8.4")
     testImplementation("com.squareup.okhttp3:mockwebserver:5.3.2")
+    testImplementation("androidx.work:work-testing:2.11.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     androidTestImplementation(composeBom)
