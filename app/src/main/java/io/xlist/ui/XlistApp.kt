@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import io.xlist.ui.audio.AudioPlayerRoute
 import io.xlist.ui.detail.DetailRoute
 import io.xlist.ui.home.HomeRoute
 import io.xlist.ui.player.VideoPlayerRoute
@@ -32,6 +33,10 @@ object Routes {
     /** 视频播放：path/name 同上 */
     const val VIDEO = "video/{path}/{name}"
     fun video(path: String, name: String) = "video/${android.net.Uri.encode(path)}/${android.net.Uri.encode(name)}"
+
+    /** 音频播放：path/name 同上 */
+    const val AUDIO = "audio/{path}/{name}"
+    fun audio(path: String, name: String) = "audio/${android.net.Uri.encode(path)}/${android.net.Uri.encode(name)}"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,9 +66,16 @@ fun XlistApp() {
                     navController.navigate(Routes.detail(childPath, childName))
                 },
                 onOpenFile = { filePath, fileName ->
-                    navController.navigate(Routes.video(filePath, fileName))
+                    if (io.xlist.ui.common.FileTypeChecker.isAudio(fileName)) {
+                        navController.navigate(Routes.audio(filePath, fileName))
+                    } else {
+                        navController.navigate(Routes.video(filePath, fileName))
+                    }
                 },
             )
+        }
+        composable(Routes.AUDIO) { backStackEntry ->
+            AudioPlayerRoute(onBack = { navController.popBackStack() })
         }
         composable(Routes.VIDEO) { backStackEntry ->
             val path = backStackEntry.arguments?.getString("path")?.let { android.net.Uri.decode(it) } ?: ""

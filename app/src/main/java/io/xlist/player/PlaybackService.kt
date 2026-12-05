@@ -1,35 +1,29 @@
 package io.xlist.player
 
 import android.content.Intent
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 /**
- * 音频后台播放服务（替代 Flutter 侧 audio_service + PlayerNotificationService）。
+ * 音频后台播放服务（对应 Flutter 版 AudioPlayerService + PlayerNotificationService）。
  *
- * 视频播放页用本地 ExoPlayer 实例（生命周期随页面），
- * 音频走本服务（全局常驻，返回上一页继续播 —— 对应 AudioPlayerService 的语义）。
+ * 全局常驻：返回上一页继续播、通知栏/锁屏控制持续可用。
+ * player 由 PlaybackPlayerManager 单例持有 —— service 销毁不释放播放器，
+ * 页面/通知栏/mini 条都操作同一实例。
  */
+@AndroidEntryPoint
 class PlaybackService : MediaSessionService() {
+
+    @Inject
+    lateinit var playerManager: PlaybackPlayerManager
 
     private var mediaSession: MediaSession? = null
 
     override fun onCreate() {
         super.onCreate()
-        val player = ExoPlayer.Builder(this)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                /* handleAudioFocus= */ true,
-            )
-            .setHandleAudioBecomingNoisy(true)
-            .build()
-        mediaSession = MediaSession.Builder(this, player).build()
+        mediaSession = MediaSession.Builder(this, playerManager.player).build()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -43,10 +37,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        mediaSession?.run {
-            player.release()
-            release()
-        }
+        mediaSession?.release()
         mediaSession = null
         super.onDestroy()
     }
