@@ -21,6 +21,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,6 +48,7 @@ import io.xlist.ui.common.Formatters
 @Composable
 fun AudioPlayerRoute(
     onBack: () -> Unit,
+    objectsJson: String = "",
     viewModel: AudioPlayerViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -57,6 +60,9 @@ fun AudioPlayerRoute(
         onSeek = viewModel::seekTo,
         onNextPlayMode = viewModel::nextPlayMode,
         onDismissError = viewModel::clearError,
+        onPrevious = viewModel::previous,
+        onNext = viewModel::next,
+        hasQueue = uiState.queue.size > 1,
     )
 }
 
@@ -68,6 +74,9 @@ fun AudioPlayerScreen(
     onSeek: (Long) -> Unit,
     onNextPlayMode: () -> Unit,
     onDismissError: () -> Unit,
+    onPrevious: () -> Unit = {},
+    onNext: () -> Unit = {},
+    hasQueue: Boolean = false,
 ) {
     Column(
         modifier = Modifier
@@ -140,11 +149,14 @@ fun AudioPlayerScreen(
 
         Spacer(Modifier.height(24.dp))
 
-        // 控制：播放模式 / 播放暂停
+        // 控制：上一首 / 播放模式 / 播放暂停 / 下一首
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(32.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
+            IconButton(onClick = onPrevious, enabled = hasQueue) {
+                Icon(Icons.Filled.SkipPrevious, contentDescription = "上一首")
+            }
             IconButton(onClick = onNextPlayMode) {
                 Icon(
                     imageVector = when (uiState.playMode) {
@@ -170,7 +182,9 @@ fun AudioPlayerScreen(
                     modifier = Modifier.size(36.dp),
                 )
             }
-            Spacer(Modifier.width(48.dp)) // 占位对称
+            IconButton(onClick = onNext, enabled = hasQueue) {
+                Icon(Icons.Filled.SkipNext, contentDescription = "下一首")
+            }
         }
 
         Spacer(Modifier.height(48.dp))

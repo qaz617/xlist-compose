@@ -1,6 +1,8 @@
 package io.xlist.ui.detail
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -56,7 +58,7 @@ import io.xlist.ui.common.Formatters
 fun DetailRoute(
     onBack: () -> Unit,
     onOpenFolder: (path: String, name: String) -> Unit,
-    onOpenFile: (path: String, name: String) -> Unit,
+    onOpenFile: (path: String, name: String, objectsJson: String) -> Unit,
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -66,12 +68,29 @@ fun DetailRoute(
     var showPasswordDialog by remember { mutableStateOf(false) }
     LaunchedEffect(uiState.passwordRequired) { showPasswordDialog = uiState.passwordRequired }
 
+    // 长按文件操作菜单（对应 Flutter 版 MoreBottomSheet）
+    var actionTarget by remember { mutableStateOf<io.xlist.data.api.ObjectModel?>(null) }
+    var showRenameDialog by remember { mutableStateOf<String?>(null) } // 旧文件名
+
+    // 音频点击时带同目录队列（对应 Flutter 版 objects 参数）
+    val audioQueueJson = remember(uiState.objects) {
+        val audioFiles = uiState.objects.filter {
+            io.xlist.ui.common.FileTypeChecker.isAudio(it.name ?: "")
+        }
+        if (audioFiles.isEmpty()) "" else
+            io.xlist.data.api.NetworkDefaults.json.encodeToString(
+                kotlinx.serialization.builtins.ListSerializer(io.xlist.data.api.ObjectModel.serializer()),
+                audioFiles,
+            )
+    }
+
     DetailScreen(
         uiState = uiState,
         onBack = onBack,
         onRefresh = { viewModel.refresh() },
         onOpenFolder = onOpenFolder,
-        onOpenFile = onOpenFile,
+        onOpenFile = { p, n -> onOpenFile(p, n, audioQueueJson) },
+        onLongPressFile = { actionTarget = it },
         showError = showError,
         onDismissError = { viewModel.clearError(); showError = null },
         showPasswordDialog = showPasswordDialog,
@@ -81,6 +100,51 @@ fun DetailRoute(
         },
         onDismissPassword = { showPasswordDialog = false },
     )
+
+    // 文件操作菜单（长按触发）
+    actionTarget?.let { target ->
+        io.xlist.ui.common.FileActionsSheet(
+            name = target.name ?: "",
+            onAction = { action ->
+                when (action) {
+                    "rename" -> showRenameDialog = target.name
+                    "remove" -> viewModel.remove(target.name ?: "")
+                    "favorite" -> viewModel.favorite(
+                        target.name ?: "", target.type ?: 0, target.size ?: 0,
+                    )
+                    // move/copy 需要目录选择器（下一迭代）
+                }
+            },
+            onDismiss = { actionTarget = null },
+        )
+    }
+
+    // 重命名对话框
+    if (showRenameDialog != null) {
+        var newName by remember(showRenameDialog) { mutableStateOf(showRenameDialog ?: "") }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showRenameDialog = null },
+            title = { Text("重命名") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        viewModel.rename(showRenameDialog ?: "", newName) { showRenameDialog = null }
+                    },
+                    enabled = newName.isNotEmpty(),
+                ) { Text("确定") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showRenameDialog = null }) { Text("取消") }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,6 +155,7 @@ fun DetailScreen(
     onRefresh: () -> Unit,
     onOpenFolder: (path: String, name: String) -> Unit,
     onOpenFile: (path: String, name: String) -> Unit,
+    onLongPressFile: (io.xlist.data.api.ObjectModel) -> Unit = {},
     showError: String?,
     onDismissError: () -> Unit,
     showPasswordDialog: Boolean,
@@ -134,7 +199,7 @@ fun DetailScreen(
                 uiState.objects.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("目录为空", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                else -> DetailListContent(uiState, onOpenFolder, onOpenFile)
+                else -> DetailListContent(uiState, onOpenFolder, onOpenFile, onLongPressFile)
             }
         }
     }
@@ -174,6 +239,7 @@ private fun DetailListContent(
     uiState: DetailUiState,
     onOpenFolder: (path: String, name: String) -> Unit,
     onOpenFile: (path: String, name: String) -> Unit,
+    onLongPressFile: (ObjectModel) -> Unit = {},
 ) {
     // 子目录路径 = 当前目录 + '/'（Flutter 版 path 传 '$path$name/'，name 带 '/' 后缀）
     val childPath = uiState.fullPath.trimEnd('/') + "/"
@@ -185,10 +251,14 @@ private fun DetailListContent(
             contentPadding = PaddingValues(8.dp),
         ) {
             items(uiState.objects, key = { it.name ?: it.hashCode().toString() }) { obj ->
-                ObjectGridItem(obj) {
-                    if (obj.type == 1) onOpenFolder(childPath, obj.name ?: "")
-                    else onOpenFile(childPath, obj.name ?: "")
-                }
+                ObjectGridItem(
+                    obj,
+                    onClick = {
+                        if (obj.type == 1) onOpenFolder(childPath, obj.name ?: "")
+                        else onOpenFile(childPath, obj.name ?: "")
+                    },
+                    onLongClick = { onLongPressFile(obj) },
+                )
             }
         }
     } else {
@@ -197,21 +267,26 @@ private fun DetailListContent(
             contentPadding = PaddingValues(vertical = 4.dp),
         ) {
             items(uiState.objects, key = { it.name ?: it.hashCode().toString() }) { obj ->
-                ObjectListItem(obj) {
-                    if (obj.type == 1) onOpenFolder(childPath, obj.name ?: "")
-                    else onOpenFile(childPath, obj.name ?: "")
-                }
+                ObjectListItem(
+                    obj,
+                    onClick = {
+                        if (obj.type == 1) onOpenFolder(childPath, obj.name ?: "")
+                        else onOpenFile(childPath, obj.name ?: "")
+                    },
+                    onLongClick = { onLongPressFile(obj) },
+                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ObjectListItem(obj: ObjectModel, onClick: () -> Unit) {
+private fun ObjectListItem(obj: ObjectModel, onClick: () -> Unit, onLongClick: () -> Unit = {}) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -241,13 +316,14 @@ private fun ObjectListItem(obj: ObjectModel, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ObjectGridItem(obj: ObjectModel, onClick: () -> Unit) {
+private fun ObjectGridItem(obj: ObjectModel, onClick: () -> Unit, onLongClick: () -> Unit = {}) {
     Column(
         modifier = Modifier
             .padding(6.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

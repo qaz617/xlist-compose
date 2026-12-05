@@ -9,6 +9,7 @@ import io.xlist.data.db.PasswordManagerDao
 import io.xlist.data.db.PasswordManagerEntity
 import io.xlist.data.repository.AListException
 import io.xlist.data.repository.AListRepository
+import io.xlist.data.repository.FileOperations
 import io.xlist.data.storage.PreferencesStorage
 import io.xlist.ui.common.ObjectListSorter
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +44,7 @@ class DetailViewModel @Inject constructor(
     private val repository: AListRepository,
     private val passwordManagerDao: PasswordManagerDao,
     private val preferencesStorage: PreferencesStorage,
+    private val fileOperations: FileOperations,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -133,5 +135,30 @@ class DetailViewModel @Inject constructor(
 
     fun clearError() {
         _uiState.update { it.copy(error = null) }
+    }
+
+    // ============ 文件操作（对应 Flutter 版 ObjectHelper） ============
+
+    fun rename(name: String, newName: String, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching { fileOperations.rename(_uiState.value.fullPath, name, newName) }
+                .onSuccess { refresh(); onDone(true) }
+                .onFailure { _uiState.update { s -> s.copy(error = it.message) }; onDone(false) }
+        }
+    }
+
+    fun remove(name: String, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching { fileOperations.remove(_uiState.value.fullPath, name) }
+                .onSuccess { refresh(); onDone(true) }
+                .onFailure { _uiState.update { s -> s.copy(error = it.message) }; onDone(false) }
+        }
+    }
+
+    fun favorite(name: String, type: Int, size: Long) {
+        viewModelScope.launch {
+            runCatching { fileOperations.favorite(_uiState.value.fullPath, name, type, size) }
+                .onFailure { _uiState.update { s -> s.copy(error = it.message) } }
+        }
     }
 }

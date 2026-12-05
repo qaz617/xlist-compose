@@ -44,9 +44,12 @@ object Routes {
     const val VIDEO = "video/{path}/{name}"
     fun video(path: String, name: String) = "video/${android.net.Uri.encode(path)}/${android.net.Uri.encode(name)}"
 
-    /** 音频播放：path/name 同上 */
-    const val AUDIO = "audio/{path}/{name}"
-    fun audio(path: String, name: String) = "audio/${android.net.Uri.encode(path)}/${android.net.Uri.encode(name)}"
+    /** 音频播放：path/name 同上，objects 为同目录队列（JSON，可选） */
+    const val AUDIO = "audio/{path}/{name}?objects={objects}"
+    fun audio(path: String, name: String, objectsJson: String = ""): String {
+        val q = if (objectsJson.isEmpty()) "" else "?objects=${android.net.Uri.encode(objectsJson)}"
+        return "audio/${android.net.Uri.encode(path)}/${android.net.Uri.encode(name)}$q"
+    }
 
     /** 图片预览：path/name 同上 */
     const val IMAGE = "image/{path}/{name}"
@@ -94,12 +97,12 @@ fun XlistApp(session: PlaybackSession) {
                 onOpenFolder = { childPath, childName ->
                     navController.navigate(Routes.detail(childPath, childName))
                 },
-                onOpenFile = { filePath, fileName ->
+                onOpenFile = { filePath, fileName, objectsJson ->
                     when {
                         io.xlist.ui.common.FileTypeChecker.isImage(fileName) ->
                             navController.navigate(Routes.image(filePath, fileName))
                         io.xlist.ui.common.FileTypeChecker.isAudio(fileName) ->
-                            navController.navigate(Routes.audio(filePath, fileName))
+                            navController.navigate(Routes.audio(filePath, fileName, objectsJson))
                         io.xlist.ui.common.DocumentTypeChecker.isDocument(fileName) ->
                             navController.navigate(Routes.document(filePath, fileName))
                         else ->
@@ -108,8 +111,20 @@ fun XlistApp(session: PlaybackSession) {
                 },
             )
         }
-        composable(Routes.AUDIO) { backStackEntry ->
-            AudioPlayerRoute(onBack = { navController.popBackStack() })
+        composable(
+            Routes.AUDIO,
+            arguments = listOf(
+                androidx.navigation.navArgument("objects") {
+                    type = androidx.navigation.NavType.StringType
+                    defaultValue = ""
+                },
+            ),
+        ) { backStackEntry ->
+            val objectsJson = backStackEntry.arguments?.getString("objects") ?: ""
+            AudioPlayerRoute(
+                onBack = { navController.popBackStack() },
+                objectsJson = objectsJson,
+            )
         }
         composable(Routes.IMAGE) { backStackEntry ->
             ImagePreviewRoute(onBack = { navController.popBackStack() })

@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -155,19 +156,82 @@ private fun CodeContent(text: String) {
     }
 }
 
-// ============ PDF（PdfRenderer，流式分页） ============
+// ============ PDF（下载 → PdfRenderer 逐页位图 → 翻页） ============
 
 @Composable
 private fun PdfContent(rawUrl: String) {
-    // 简化实现：PDF 渲染器完整实现较重（分页/缩放/密码），
-    // 先用系统 PdfRenderer 渲第一页占位，完整分页待后续迭代。
-    var pageCount by remember { mutableStateOf(0) }
+    var pages by remember(rawUrl) { mutableStateOf<List<android.graphics.Bitmap>>(emptyList()) }
+    var error by remember(rawUrl) { mutableStateOf<String?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+
     LaunchedEffect(rawUrl) {
-        // 占位：真实实现需要下载到临时文件后 PdfRenderer 打开
-        pageCount = 1
+        runCatching {
+            // 下载到缓存（PdfRenderer 只吃本地文件 fd）
+            val client = okhttp3.OkHttpClient()
+            val request = okhttp3.Request.Builder().url(rawUrl).build()
+            client.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("下载失败: HTTP ${resp.code}")
+                val tmp = java.io.File(context.cacheDir, "pdf_preview_${rawUrl.hashCode()}.pdf")
+                resp.body?.byteStream()?.use { input ->
+                    tmp.outputStream().use { output -> input.copyTo(output) }
+                }
+                // PdfRenderer 逐页渲染
+                android.os.ParcelFileDescriptor.open(
+                    tmp, android.os.ParcelFileDescriptor.MODE_READ_ONLY,
+                ).use { fd ->
+                    android.graphics.pdf.PdfRenderer(fd).use { renderer ->
+                        val bitmaps = mutableListOf<android.graphics.Bitmap>()
+                        for (i in 0 until renderer.pageCount) {
+                            renderer.openPage(i).use { page ->
+                                // 按屏幕宽缩放（PdfRenderer 默认 72dpi 太小）
+                                val scale = 2
+                                val bitmap = android.graphics.Bitmap.createBitmap(
+                                    page.width * scale, page.height * scale,
+                                    android.graphics.Bitmap.Config.ARGB_8888,
+                                )
+                                bitmap.eraseColor(android.graphics.Color.WHITE)
+                                page.render(bitmap, null, null,
+                                    android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                bitmaps.add(bitmap)
+                            }
+                        }
+                        pages = bitmaps
+                    }
+                }
+                tmp.delete()
+            }
+        }.onFailure { error = it.message }
     }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text("PDF 预览（$pageCount 页）\n$rawUrl", style = MaterialTheme.typography.bodySmall)
+
+    when {
+        error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("PDF 加载失败: $error", color = MaterialTheme.colorScheme.error)
+        }
+        pages.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            androidx.compose.material3.CircularProgressIndicator()
+        }
+        else -> {
+            val pagerState = androidx.compose.foundation.pager.rememberPagerState(
+                pageCount = { pages.size },
+            )
+            androidx.compose.foundation.pager.HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize(),
+            ) { page ->
+                androidx.compose.foundation.Image(
+                    bitmap = pages[page].asImageBitmap(),
+                    contentDescription = "第 ${page + 1} 页",
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (pages.size > 1) {
+                Text(
+                    text = "${pagerState.currentPage + 1} / ${pages.size}",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        }
     }
 }
 

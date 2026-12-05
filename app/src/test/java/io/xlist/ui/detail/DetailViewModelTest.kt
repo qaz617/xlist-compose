@@ -90,6 +90,7 @@ class DetailViewModelTest {
         repository,
         db.passwordManagerDao(),
         preferencesStorage,
+        io.xlist.data.repository.FileOperations(repository, db.favoriteDao(), userStorage),
     )
 
     private fun awaitUntil(timeoutMs: Long, condition: () -> Boolean) {

@@ -68,6 +68,15 @@ class AudioPlayerViewModel @Inject constructor(
     private val path: String = savedStateHandle["path"] ?: ""
     private val name: String = savedStateHandle["name"] ?: ""
 
+    /** 播放队列（同目录音频，JSON 传入 —— 对应 Flutter 版 objects 参数） */
+    private val queue: List<ObjectModel> = runCatching {
+        val json = savedStateHandle.get<String>("objects") ?: ""
+        if (json.isEmpty()) emptyList() else
+            io.xlist.data.api.NetworkDefaults.json.decodeFromString(
+                kotlinx.serialization.builtins.ListSerializer(ObjectModel.serializer()), json,
+            )
+    }.getOrDefault(emptyList())
+
     private val _uiState = MutableStateFlow(AudioPlayerUiState(name = name))
     val uiState: StateFlow<AudioPlayerUiState> = _uiState.asStateFlow()
 
@@ -114,7 +123,14 @@ class AudioPlayerViewModel @Inject constructor(
             // 通知全局会话（mini 播放条出现）
             playbackSession.onSourceLoaded(path, objectModel.name ?: name)
 
-            _uiState.update { it.copy(isLoading = false, isActive = true, currentIndex = 0) }
+            // 队列定位（对应 Flutter 版 objects.indexWhere）
+            val index = queue.indexOfFirst { it.name == (objectModel.name ?: name) }
+            _uiState.update {
+                it.copy(
+                    isLoading = false, isActive = true,
+                    queue = queue, currentIndex = if (index >= 0) index else 0,
+                )
+            }
         } catch (e: Exception) {
             _uiState.update { it.copy(isLoading = false, error = e.message ?: "播放失败") }
         }
@@ -170,7 +186,7 @@ class AudioPlayerViewModel @Inject constructor(
                 player.play()
             }
             is CompletedAction.Stop -> Unit // 播完暂停：停住，不切歌
-            is CompletedAction.SwitchTo -> Unit // 队列切歌（多文件场景，待播放列表接入）
+            is CompletedAction.SwitchTo -> changePlaylist(action.index, allowSameIndex = true)
         }
     }
 
@@ -227,6 +243,73 @@ class AudioPlayerViewModel @Inject constructor(
                 ),
             )
         }
+    }
+
+    /**
+     * 切换播放列表文件（对应 Flutter 版 changePlaylist）。
+     * [allowSameIndex] 播完自动切歌时，随机模式可能抽到当前这首。
+     */
+    fun changePlaylist(index: Int, allowSameIndex: Boolean = false) {
+        val state = _uiState.value
+        if (index < 0 || index >= state.queue.size) return
+        if (index == state.currentIndex && !allowSameIndex) return
+
+        viewModelScope.launch {
+            try {
+                val next = state.queue[index]
+                val objectModel = repository.get("$path${next.name ?: ""}")
+
+                // 进度：新文件查旧进度（每首独立续播）
+                val serverId = userStorage.currentServerId()
+                val saved = progressDao.findProgressByServerIdAndPath(serverId, path, next.name ?: "")
+                if (saved != null) {
+                    progressId = saved.id ?: 0
+                    currentPosMs = saved.currentPos
+                } else {
+                    progressId = progressDao.insertProgress(
+                        ProgressEntity(serverId = serverId, path = path, name = next.name ?: "", currentPos = 0),
+                    ).toInt()
+                }
+
+                // 起播
+                val playUrl = strmResolver.resolvePlayUrl(objectModel, next.name ?: "")
+                player.setMediaItem(androidx.media3.common.MediaItem.fromUri(playUrl))
+                player.prepare()
+                player.playWhenReady = true
+                if (currentPosMs > 0) player.seekTo(currentPosMs)
+
+                _uiState.update {
+                    it.copy(name = next.name ?: "", currentIndex = index, positionMs = currentPosMs)
+                }
+                playbackSession.onSourceLoaded(path, next.name ?: "")
+                addRecent(objectModel)
+            } catch (e: Exception) {
+                _uiState.update { it.copy(error = e.message ?: "切歌失败") }
+            }
+        }
+    }
+
+    /** 上一首/下一首（对应 Flutter 版 previous/next：随机模式抽随机下标） */
+    fun previous() {
+        val state = _uiState.value
+        if (state.queue.isEmpty()) return
+        val index = if (state.playMode == io.xlist.player.PlayMode.SHUFFLE) {
+            state.queue.indices.random()
+        } else {
+            if (state.currentIndex <= 0) state.queue.size - 1 else state.currentIndex - 1
+        }
+        changePlaylist(index)
+    }
+
+    fun next() {
+        val state = _uiState.value
+        if (state.queue.isEmpty()) return
+        val index = if (state.playMode == io.xlist.player.PlayMode.SHUFFLE) {
+            state.queue.indices.random()
+        } else {
+            if (state.currentIndex >= state.queue.size - 1) 0 else state.currentIndex + 1
+        }
+        changePlaylist(index)
     }
 
     // ============ 控制接口 ============
