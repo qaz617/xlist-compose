@@ -158,6 +158,57 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    // ============ 添加服务器对话框状态 ============
+
+    data class AddServerUiState(
+        val isTesting: Boolean = false,
+        /** null=未测试；非空=测试结果文案（成功/失败原因） */
+        val testResult: String? = null,
+        /** 测试通过（保存按钮的依据） */
+        val testPassed: Boolean = false,
+        /** 402 → 需要 2FA 码 */
+        val needOtp: Boolean = false,
+    )
+
+    private val _addServerState = MutableStateFlow(AddServerUiState())
+    val addServerState: StateFlow<AddServerUiState> = _addServerState.asStateFlow()
+
+    /**
+     * 测试服务器（对应 _testGuestUser / _testUrlAndUser）：
+     * 只填 URL → 匿名（GET me）；填了账号 → 登录（402 时置 needOtp 等二次提交）。
+     */
+    fun testServer(url: String, username: String, password: String, otp: String?) {
+        viewModelScope.launch {
+            _addServerState.value = AddServerUiState(isTesting = true)
+            try {
+                if (username.isEmpty() && password.isEmpty()) {
+                    // 匿名：临时切 serverUrl 后调 me
+                    userStorage.setServerUrl(url)
+                    repository.me()
+                    _addServerState.value = AddServerUiState(testResult = "匿名访问可用", testPassed = true)
+                } else {
+                    userStorage.setServerUrl(url)
+                    repository.login(username, password, otp)
+                    _addServerState.value = AddServerUiState(testResult = "登录成功", testPassed = true)
+                }
+            } catch (e: AListException) {
+                if (e.code == 402) {
+                    _addServerState.value = AddServerUiState(
+                        testResult = "需要两步验证码", needOtp = true,
+                    )
+                } else {
+                    _addServerState.value = AddServerUiState(testResult = e.message ?: "测试失败")
+                }
+            } catch (e: Exception) {
+                _addServerState.value = AddServerUiState(testResult = e.message ?: "连接失败")
+            }
+        }
+    }
+
+    fun resetAddServerState() {
+        _addServerState.value = AddServerUiState()
+    }
+
     fun clearError() {
         _uiState.update { it.copy(error = null) }
     }

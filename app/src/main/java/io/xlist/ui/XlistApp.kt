@@ -16,12 +16,17 @@ import androidx.compose.ui.Modifier
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import io.xlist.ui.detail.DetailRoute
 import io.xlist.ui.home.HomeRoute
 import io.xlist.ui.settings.settingsScreen
 
 object Routes {
     const val HOME = "home"
     const val SETTINGS = "settings"
+
+    /** 目录下钻：path/name 为 URL 编码后的路径段 */
+    const val DETAIL = "detail/{path}/{name}"
+    fun detail(path: String, name: String) = "detail/${android.net.Uri.encode(path)}/${android.net.Uri.encode(name)}"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -31,9 +36,25 @@ fun XlistApp() {
 
     NavHost(navController = navController, startDestination = Routes.HOME) {
         composable(Routes.HOME) {
-            HomeRoute(onOpenSettings = { navController.navigate(Routes.SETTINGS) })
+            HomeRoute(
+                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                onOpenFolder = { path, name ->
+                    navController.navigate(Routes.detail(path, name))
+                },
+            )
         }
         composable(Routes.SETTINGS) { settingsScreen() }
+        composable(Routes.DETAIL) { backStackEntry ->
+            val path = backStackEntry.arguments?.getString("path")?.let { android.net.Uri.decode(it) } ?: ""
+            val name = backStackEntry.arguments?.getString("name")?.let { android.net.Uri.decode(it) } ?: ""
+            DetailRoute(
+                onBack = { navController.popBackStack() },
+                onOpenFolder = { childPath, childName ->
+                    navController.navigate(Routes.detail(childPath, childName))
+                },
+                onOpenFile = { _, _ -> /* TODO: 文件预览（下一屏） */ },
+            )
+        }
     }
 }
 

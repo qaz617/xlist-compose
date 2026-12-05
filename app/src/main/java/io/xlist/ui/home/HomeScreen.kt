@@ -57,9 +57,11 @@ import io.xlist.ui.common.Formatters
 @Composable
 fun HomeRoute(
     onOpenSettings: () -> Unit = {},
+    onOpenFolder: (path: String, name: String) -> Unit = { _, _ -> },
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val addServerState by viewModel.addServerState.collectAsStateWithLifecycle()
 
     // 错误一次性消费
     var showError by remember { mutableStateOf<String?>(null) }
@@ -69,10 +71,15 @@ fun HomeRoute(
     var showPasswordDialog by remember { mutableStateOf(false) }
     LaunchedEffect(uiState.passwordRequired) { showPasswordDialog = uiState.passwordRequired }
 
+    // 添加服务器弹窗（空态按钮触发）
+    var showAddServer by remember { mutableStateOf(false) }
+
     HomeScreen(
         uiState = uiState,
         onRefresh = { viewModel.refresh() },
         onOpenSettings = onOpenSettings,
+        onOpenFolder = onOpenFolder,
+        onOpenFile = { path, name -> /* TODO: 文件预览（下一屏） */ },
         showError = showError,
         onDismissError = { viewModel.clearError(); showError = null },
         showPasswordDialog = showPasswordDialog,
@@ -81,7 +88,27 @@ fun HomeRoute(
             showPasswordDialog = false
         },
         onDismissPassword = { showPasswordDialog = false },
+        onAddServer = { showAddServer = true },
     )
+
+    if (showAddServer) {
+        AddServerDialog(
+            isTesting = addServerState.isTesting,
+            testResult = addServerState.testResult,
+            onTest = { url, username, password, otp ->
+                viewModel.testServer(url, username, password, otp)
+            },
+            onSave = { url, username, password ->
+                viewModel.addServer(url, username, password)
+                showAddServer = false
+                viewModel.resetAddServerState()
+            },
+            onDismiss = {
+                showAddServer = false
+                viewModel.resetAddServerState()
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,11 +117,14 @@ fun HomeScreen(
     uiState: HomeUiState,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenFolder: (path: String, name: String) -> Unit,
+    onOpenFile: (path: String, name: String) -> Unit,
     showError: String?,
     onDismissError: () -> Unit,
     showPasswordDialog: Boolean,
     onSubmitPassword: (String) -> Unit,
     onDismissPassword: () -> Unit,
+    onAddServer: () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
@@ -124,9 +154,9 @@ fun HomeScreen(
                 uiState.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
-                uiState.serverId == 0 -> EmptyServerContent()
+                uiState.serverId == 0 -> EmptyServerContent(onAddServer = onAddServer)
                 uiState.objects.isEmpty() -> EmptyContent("目录为空")
-                else -> ObjectListContent(uiState)
+                else -> ObjectListContent(uiState, onOpenFolder, onOpenFile)
             }
         }
     }
@@ -148,7 +178,13 @@ fun HomeScreen(
 // ============ 列表 / 网格 ============
 
 @Composable
-private fun ObjectListContent(uiState: HomeUiState) {
+private fun ObjectListContent(
+    uiState: HomeUiState,
+    onOpenFolder: (path: String, name: String) -> Unit,
+    onOpenFile: (path: String, name: String) -> Unit,
+) {
+    // 根目录的子项路径前缀（对应 Flutter 版传给 Detail 的 path='/'）
+    val childPath = "/"
     if (uiState.layoutType == 2) { // LayoutType.grid
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 120.dp),
@@ -156,7 +192,10 @@ private fun ObjectListContent(uiState: HomeUiState) {
             contentPadding = PaddingValues(8.dp),
         ) {
             items(uiState.objects, key = { it.name ?: it.hashCode().toString() }) { obj ->
-                ObjectGridItem(obj)
+                ObjectGridItem(obj) {
+                    if (obj.type == 1) onOpenFolder(childPath, obj.name ?: "")
+                    else onOpenFile(childPath, obj.name ?: "")
+                }
             }
         }
     } else {
@@ -165,18 +204,21 @@ private fun ObjectListContent(uiState: HomeUiState) {
             contentPadding = PaddingValues(vertical = 4.dp),
         ) {
             items(uiState.objects, key = { it.name ?: it.hashCode().toString() }) { obj ->
-                ObjectListItem(obj)
+                ObjectListItem(obj) {
+                    if (obj.type == 1) onOpenFolder(childPath, obj.name ?: "")
+                    else onOpenFile(childPath, obj.name ?: "")
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ObjectListItem(obj: ObjectModel) {
+private fun ObjectListItem(obj: ObjectModel, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { /* TODO: 目录→下钻，文件→预览（下一屏） */ }
+            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -207,12 +249,12 @@ private fun ObjectListItem(obj: ObjectModel) {
 }
 
 @Composable
-private fun ObjectGridItem(obj: ObjectModel) {
+private fun ObjectGridItem(obj: ObjectModel, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .padding(6.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable { /* TODO */ }
+            .clickable(onClick = onClick)
             .padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -235,7 +277,7 @@ private fun ObjectGridItem(obj: ObjectModel) {
 // ============ 空态 ============
 
 @Composable
-private fun EmptyServerContent() {
+private fun EmptyServerContent(onAddServer: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,
@@ -249,7 +291,7 @@ private fun EmptyServerContent() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(24.dp))
-        Button(onClick = { /* TODO: AddServerDialog（下一屏） */ }) {
+        Button(onClick = onAddServer) {
             Text("添加服务器")
         }
     }
