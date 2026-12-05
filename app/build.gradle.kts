@@ -105,6 +105,10 @@ dependencies {
     // ---- DataStore（替代 GetStorage）----
     implementation("androidx.datastore:datastore-preferences:1.1.7")
 
+    // ---- Markdown 渲染（替代 flutter_markdown_plus）----
+    implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.46.0")
+    implementation("com.mikepenz:multiplatform-markdown-renderer-coil3:0.46.0")
+
     // ---- Coil（替代 cached_network_image）----
     implementation("io.coil-kt.coil3:coil-compose:3.2.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.2.0")

@@ -19,6 +19,7 @@ import androidx.navigation.compose.rememberNavController
 import io.xlist.ui.audio.AudioPlayerRoute
 import io.xlist.ui.image.ImagePreviewRoute
 import io.xlist.ui.detail.DetailRoute
+import io.xlist.ui.document.DocumentRoute
 import io.xlist.ui.home.HomeRoute
 import io.xlist.ui.player.VideoPlayerRoute
 import io.xlist.ui.settings.settingsScreen
@@ -42,6 +43,10 @@ object Routes {
     /** 图片预览：path/name 同上 */
     const val IMAGE = "image/{path}/{name}"
     fun image(path: String, name: String) = "image/${android.net.Uri.encode(path)}/${android.net.Uri.encode(name)}"
+
+    /** 文档预览：path/name 同上 */
+    const val DOCUMENT = "document/{path}/{name}"
+    fun document(path: String, name: String) = "document/${android.net.Uri.encode(path)}/${android.net.Uri.encode(name)}"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,6 +81,8 @@ fun XlistApp() {
                             navController.navigate(Routes.image(filePath, fileName))
                         io.xlist.ui.common.FileTypeChecker.isAudio(fileName) ->
                             navController.navigate(Routes.audio(filePath, fileName))
+                        io.xlist.ui.common.DocumentTypeChecker.isDocument(fileName) ->
+                            navController.navigate(Routes.document(filePath, fileName))
                         else ->
                             navController.navigate(Routes.video(filePath, fileName))
                     }
@@ -87,6 +94,9 @@ fun XlistApp() {
         }
         composable(Routes.IMAGE) { backStackEntry ->
             ImagePreviewRoute(onBack = { navController.popBackStack() })
+        }
+        composable(Routes.DOCUMENT) { backStackEntry ->
+            DocumentRoute(onBack = { navController.popBackStack() })
         }
         composable(Routes.VIDEO) { backStackEntry ->
             val path = backStackEntry.arguments?.getString("path")?.let { android.net.Uri.decode(it) } ?: ""
