@@ -17,6 +17,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import io.xlist.ui.audio.AudioPlayerRoute
+import io.xlist.ui.image.ImagePreviewRoute
 import io.xlist.ui.detail.DetailRoute
 import io.xlist.ui.home.HomeRoute
 import io.xlist.ui.player.VideoPlayerRoute
@@ -37,6 +38,10 @@ object Routes {
     /** 音频播放：path/name 同上 */
     const val AUDIO = "audio/{path}/{name}"
     fun audio(path: String, name: String) = "audio/${android.net.Uri.encode(path)}/${android.net.Uri.encode(name)}"
+
+    /** 图片预览：path/name 同上 */
+    const val IMAGE = "image/{path}/{name}"
+    fun image(path: String, name: String) = "image/${android.net.Uri.encode(path)}/${android.net.Uri.encode(name)}"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,16 +71,22 @@ fun XlistApp() {
                     navController.navigate(Routes.detail(childPath, childName))
                 },
                 onOpenFile = { filePath, fileName ->
-                    if (io.xlist.ui.common.FileTypeChecker.isAudio(fileName)) {
-                        navController.navigate(Routes.audio(filePath, fileName))
-                    } else {
-                        navController.navigate(Routes.video(filePath, fileName))
+                    when {
+                        io.xlist.ui.common.FileTypeChecker.isImage(fileName) ->
+                            navController.navigate(Routes.image(filePath, fileName))
+                        io.xlist.ui.common.FileTypeChecker.isAudio(fileName) ->
+                            navController.navigate(Routes.audio(filePath, fileName))
+                        else ->
+                            navController.navigate(Routes.video(filePath, fileName))
                     }
                 },
             )
         }
         composable(Routes.AUDIO) { backStackEntry ->
             AudioPlayerRoute(onBack = { navController.popBackStack() })
+        }
+        composable(Routes.IMAGE) { backStackEntry ->
+            ImagePreviewRoute(onBack = { navController.popBackStack() })
         }
         composable(Routes.VIDEO) { backStackEntry ->
             val path = backStackEntry.arguments?.getString("path")?.let { android.net.Uri.decode(it) } ?: ""
