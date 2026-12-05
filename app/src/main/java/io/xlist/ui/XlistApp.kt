@@ -18,6 +18,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import io.xlist.ui.detail.DetailRoute
 import io.xlist.ui.home.HomeRoute
+import io.xlist.ui.player.VideoPlayerRoute
 import io.xlist.ui.settings.settingsScreen
 
 object Routes {
@@ -27,6 +28,10 @@ object Routes {
     /** 目录下钻：path/name 为 URL 编码后的路径段 */
     const val DETAIL = "detail/{path}/{name}"
     fun detail(path: String, name: String) = "detail/${android.net.Uri.encode(path)}/${android.net.Uri.encode(name)}"
+
+    /** 视频播放：path/name 同上 */
+    const val VIDEO = "video/{path}/{name}"
+    fun video(path: String, name: String) = "video/${android.net.Uri.encode(path)}/${android.net.Uri.encode(name)}"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -41,6 +46,9 @@ fun XlistApp() {
                 onOpenFolder = { path, name ->
                     navController.navigate(Routes.detail(path, name))
                 },
+                onOpenFile = { path, name ->
+                    navController.navigate(Routes.video(path, name))
+                },
             )
         }
         composable(Routes.SETTINGS) { settingsScreen() }
@@ -52,8 +60,15 @@ fun XlistApp() {
                 onOpenFolder = { childPath, childName ->
                     navController.navigate(Routes.detail(childPath, childName))
                 },
-                onOpenFile = { _, _ -> /* TODO: 文件预览（下一屏） */ },
+                onOpenFile = { filePath, fileName ->
+                    navController.navigate(Routes.video(filePath, fileName))
+                },
             )
+        }
+        composable(Routes.VIDEO) { backStackEntry ->
+            val path = backStackEntry.arguments?.getString("path")?.let { android.net.Uri.decode(it) } ?: ""
+            val name = backStackEntry.arguments?.getString("name")?.let { android.net.Uri.decode(it) } ?: ""
+            VideoPlayerRoute(onBack = { navController.popBackStack() })
         }
     }
 }

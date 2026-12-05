@@ -111,4 +111,12 @@ object DataModule {
     @Provides
     @Singleton
     fun provideAListApi(retrofit: Retrofit): AListApi = retrofit.create(AListApi::class.java)
+
+    /**
+     * ExoPlayer 实例（页面级，非单例语义 —— Provider 注入让 ViewModel 每次拿到新实例，
+     * 测试可换 fake：ExoPlayer 在 Robolectric 沙箱里 prepare 后内部线程死转）。
+     */
+    @Provides
+    fun providePlayer(@ApplicationContext context: Context): androidx.media3.common.Player =
+        androidx.media3.exoplayer.ExoPlayer.Builder(context).build()
 }

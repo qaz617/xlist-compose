@@ -58,6 +58,7 @@ import io.xlist.ui.common.Formatters
 fun HomeRoute(
     onOpenSettings: () -> Unit = {},
     onOpenFolder: (path: String, name: String) -> Unit = { _, _ -> },
+    onOpenFile: (path: String, name: String) -> Unit = { _, _ -> },
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -79,7 +80,7 @@ fun HomeRoute(
         onRefresh = { viewModel.refresh() },
         onOpenSettings = onOpenSettings,
         onOpenFolder = onOpenFolder,
-        onOpenFile = { path, name -> /* TODO: 文件预览（下一屏） */ },
+        onOpenFile = onOpenFile,
         showError = showError,
         onDismissError = { viewModel.clearError(); showError = null },
         showPasswordDialog = showPasswordDialog,

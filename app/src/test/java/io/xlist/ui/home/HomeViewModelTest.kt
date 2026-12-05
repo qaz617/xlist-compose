@@ -200,13 +200,22 @@ class HomeViewModelTest {
 
     @Test
     fun addServerInsertsAndSwitches() = runBlocking {
+        // DataStore 进程级残留：清掉前面测试类写的 serverId，保证 collect 首值=0
+        userStorage.setServerId(0)
         server.enqueue(MockResponse().setBody("""{"code":200,"message":"success","data":{"id":1}}"""))
         server.enqueue(listResponse("n1"))
         val vm = HomeViewModel(repository, db.serverDao(), userStorage, preferencesStorage)
-        dispatcher.scheduler.advanceUntilIdle()
+        awaitUntil(5_000) { !vm.uiState.value.isLoading } // bootstrap(0)：无服务器，直接空态
 
         vm.addServer(server.url("/").toString().dropLast(1), "u", "p")
-        awaitUntil(5_000) { vm.uiState.value.objects.isNotEmpty() }
+        // addServer 链：launch → insertServer(IO) → setServerId(IO) → collect → loadServer → me/list
+        // 每环 resume 都要泵；用真实 sleep + 泵组合（awaitUntil 的虚拟泵对 IO resume 不够）
+        var tries = 0
+        while (vm.uiState.value.objects.isEmpty() && tries < 50) {
+            dispatcher.scheduler.advanceUntilIdle()
+            Thread.sleep(100)
+            tries++
+        }
 
         val state = vm.uiState.first()
         assertTrue(state.serverId > 0)
