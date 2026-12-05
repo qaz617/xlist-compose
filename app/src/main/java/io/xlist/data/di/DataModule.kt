@@ -1,0 +1,108 @@
+package io.xlist.data.di
+
+import android.content.Context
+import androidx.room.Room
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import io.xlist.data.api.AListApi
+import io.xlist.data.api.NetworkDefaults
+import io.xlist.data.db.XlistDatabase
+import io.xlist.data.storage.UserStorage
+import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Response
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * 动态 baseUrl + token 注入（对应 Flutter 版 DioInterceptors + Repository 拼 '$url/api/...'）。
+ *
+ * Flutter 版把服务器 URL 拼在每个请求路径前；Retrofit 的 baseUrl 是构造期固定的，
+ * 所以这里在拦截器里按当前 serverUrl 重写 URL —— 效果等价，调用方只写相对路径。
+ */
+class AuthInterceptor @Inject constructor(
+    private val userStorage: UserStorage,
+) : Interceptor {
+
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+
+        // runBlocking：OkHttp 拦截器在 IO 线程跑，DataStore 一次性读可接受
+        // （Flutter 版同步读 GetStorage 也是这个语义）。
+        val token = runBlocking { userStorage.currentToken() }
+        val serverUrl = runBlocking { userStorage.currentServerUrl() }.trimEnd('/')
+
+        val url = request.url.newBuilder()
+            .scheme(if (serverUrl.startsWith("https")) "https" else "http")
+            .host(serverUrl.removePrefix("https://").removePrefix("http://").substringBefore('/'))
+            .build()
+
+        val newRequest = request.newBuilder()
+            .url(url)
+            .apply {
+                NetworkDefaults.defaultHeaders.forEach { (k, v) -> header(k, v) }
+                if (token.isNotEmpty()) header("Authorization", token)
+            }
+            .build()
+
+        return chain.proceed(newRequest)
+    }
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+object DataModule {
+
+    @Provides
+    @Singleton
+    fun provideDatabase(@ApplicationContext context: Context): XlistDatabase =
+        Room.databaseBuilder(context, XlistDatabase::class.java, XlistDatabase.NAME)
+            .fallbackToDestructiveMigration() // 立项期 schema 未冻结；发版前换成正式 Migration
+            .build()
+
+    @Provides
+    fun provideServerDao(db: XlistDatabase) = db.serverDao()
+    @Provides
+    fun provideRecentDao(db: XlistDatabase) = db.recentDao()
+    @Provides
+    fun provideFavoriteDao(db: XlistDatabase) = db.favoriteDao()
+    @Provides
+    fun providePasswordManagerDao(db: XlistDatabase) = db.passwordManagerDao()
+    @Provides
+    fun provideDownloadDao(db: XlistDatabase) = db.downloadDao()
+    @Provides
+    fun provideProgressDao(db: XlistDatabase) = db.progressDao()
+
+    @Provides
+    @Singleton
+    fun provideOkHttpClient(authInterceptor: AuthInterceptor): OkHttpClient =
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.MINUTES) // 对应 DioService receiveTimeout 5min
+            .writeTimeout(5, TimeUnit.MINUTES)
+            .addInterceptor(authInterceptor)
+            .build()
+
+    @Provides
+    @Singleton
+    fun provideRetrofit(okHttpClient: OkHttpClient): Retrofit =
+        Retrofit.Builder()
+            .baseUrl("http://localhost/") // 占位：真实 host 由 AuthInterceptor 每次重写
+            .client(okHttpClient)
+            .addConverterFactory(
+                NetworkDefaults.json.asConverterFactory("application/json".toMediaType()),
+            )
+            .build()
+
+    @Provides
+    @Singleton
+    fun provideAListApi(retrofit: Retrofit): AListApi = retrofit.create(AListApi::class.java)
+}
