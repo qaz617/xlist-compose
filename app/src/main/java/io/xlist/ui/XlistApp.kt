@@ -23,7 +23,7 @@ import io.xlist.ui.document.DocumentRoute
 import io.xlist.ui.download.DownloadRoute
 import io.xlist.ui.home.HomeRoute
 import io.xlist.ui.player.VideoPlayerRoute
-import io.xlist.ui.settings.settingsScreen
+import io.xlist.ui.settings.SettingsRoute
 
 object Routes {
     const val HOME = "home"
@@ -70,7 +70,12 @@ fun XlistApp() {
                 },
             )
         }
-        composable(Routes.SETTINGS) { settingsScreen() }
+        composable(Routes.SETTINGS) {
+            SettingsRoute(
+                onBack = { navController.popBackStack() },
+                onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
+            )
+        }
         composable(Routes.DETAIL) { backStackEntry ->
             val path = backStackEntry.arguments?.getString("path")?.let { android.net.Uri.decode(it) } ?: ""
             val name = backStackEntry.arguments?.getString("name")?.let { android.net.Uri.decode(it) } ?: ""
