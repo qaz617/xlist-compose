@@ -17,7 +17,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import io.xlist.ui.home.HomeRoute
-import io.xlist.ui.home.homeScreen
 import io.xlist.ui.settings.settingsScreen
 
 object Routes {
@@ -31,7 +30,9 @@ fun XlistApp() {
     val navController = rememberNavController()
 
     NavHost(navController = navController, startDestination = Routes.HOME) {
-        composable(Routes.HOME) { HomeRoute() }
+        composable(Routes.HOME) {
+            HomeRoute(onOpenSettings = { navController.navigate(Routes.SETTINGS) })
+        }
         composable(Routes.SETTINGS) { settingsScreen() }
     }
 }

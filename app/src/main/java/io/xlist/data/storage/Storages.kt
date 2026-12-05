@@ -22,7 +22,7 @@ private val Context.userDataStore: DataStore<Preferences> by preferencesDataStor
  * 当前登录会话：token / serverId / serverUrl。
  */
 @Singleton
-class UserStorage @Inject constructor(private val context: Context) {
+class UserStorage @Inject constructor(@dagger.hilt.android.qualifiers.ApplicationContext private val context: Context) {
 
     private object Keys {
         val ID = stringPreferencesKey("id")
@@ -53,7 +53,7 @@ private val Context.preferencesDataStore: DataStore<Preferences> by preferencesD
  * 键名与默认值逐字照搬。
  */
 @Singleton
-class PreferencesStorage @Inject constructor(private val context: Context) {
+class PreferencesStorage @Inject constructor(@dagger.hilt.android.qualifiers.ApplicationContext private val context: Context) {
 
     private object Keys {
         val IS_FIRST_OPEN = stringPreferencesKey("isFirstOpen")

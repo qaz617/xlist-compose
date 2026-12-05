@@ -38,12 +38,18 @@ class AuthInterceptor @Inject constructor(
         // runBlocking：OkHttp 拦截器在 IO 线程跑，DataStore 一次性读可接受
         // （Flutter 版同步读 GetStorage 也是这个语义）。
         val token = runBlocking { userStorage.currentToken() }
-        val serverUrl = runBlocking { userStorage.currentServerUrl() }.trimEnd('/')
+        val serverUrl = runBlocking { userStorage.currentServerUrl() }.trim().trimEnd('/')
 
-        val url = request.url.newBuilder()
-            .scheme(if (serverUrl.startsWith("https")) "https" else "http")
-            .host(serverUrl.removePrefix("https://").removePrefix("http://").substringBefore('/'))
-            .build()
+        // serverUrl 形如 https://host[:port][/path]。用 Uri 解析拆 host/port，
+        // 直接把 host 字符串塞给 HttpUrl.Builder.host 会把 "host:port" 当非法 host
+        // （实测 MockWebServer 场景炸 IllegalArgumentException: unexpected host）。
+        val parsed = android.net.Uri.parse(serverUrl)
+        val builder = request.url.newBuilder()
+            .scheme(if (parsed.scheme == "https") "https" else "http")
+            .host(parsed.host ?: "localhost")
+        val port = parsed.port
+        if (port != -1) builder.port(port)
+        val url = builder.build()
 
         val newRequest = request.newBuilder()
             .url(url)
