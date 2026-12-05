@@ -1,7 +1,9 @@
 package io.xlist.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.getValue
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Settings
@@ -12,9 +14,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.navigation.NavHost
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import io.xlist.ui.audio.AudioPlayerRoute
 import io.xlist.ui.image.ImagePreviewRoute
@@ -22,7 +27,9 @@ import io.xlist.ui.detail.DetailRoute
 import io.xlist.ui.document.DocumentRoute
 import io.xlist.ui.download.DownloadRoute
 import io.xlist.ui.home.HomeRoute
+import io.xlist.ui.player.MiniPlayerBar
 import io.xlist.ui.player.VideoPlayerRoute
+import io.xlist.player.PlaybackSession
 import io.xlist.ui.settings.SettingsRoute
 
 object Routes {
@@ -55,10 +62,13 @@ object Routes {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun XlistApp() {
+fun XlistApp(session: PlaybackSession) {
     val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
 
-    NavHost(navController = navController, startDestination = Routes.HOME) {
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+        NavHost(navController = navController, startDestination = Routes.HOME) {
         composable(Routes.HOME) {
             HomeRoute(
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
@@ -114,6 +124,22 @@ fun XlistApp() {
             val path = backStackEntry.arguments?.getString("path")?.let { android.net.Uri.decode(it) } ?: ""
             val name = backStackEntry.arguments?.getString("name")?.let { android.net.Uri.decode(it) } ?: ""
             VideoPlayerRoute(onBack = { navController.popBackStack() })
+        }
+        }
+
+        // mini 播放条：全局常驻，全屏音频页自身不显示（对应 Flutter 版 MiniPlayerOverlay）
+        if (currentRoute != Routes.AUDIO) {
+            MiniPlayerBar(
+                session = session,
+                onOpenPlayer = { path, name ->
+                    navController.navigate(Routes.audio(path, name))
+                },
+                onTogglePlay = {
+                    val player = session.player
+                    if (player.isPlaying) player.pause() else player.play()
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
     }
 }

@@ -18,6 +18,7 @@ import io.xlist.data.storage.UserStorage
 import io.xlist.player.CompletedAction
 import io.xlist.player.PlayMode
 import io.xlist.player.PlaybackPlayerManager
+import io.xlist.player.PlaybackSession
 import io.xlist.player.nextActionOnCompleted
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,6 +62,7 @@ class AudioPlayerViewModel @Inject constructor(
     private val userStorage: UserStorage,
     private val preferencesStorage: PreferencesStorage,
     private val playerManager: PlaybackPlayerManager,
+    private val playbackSession: PlaybackSession,
 ) : ViewModel() {
 
     private val path: String = savedStateHandle["path"] ?: ""
@@ -109,6 +111,9 @@ class AudioPlayerViewModel @Inject constructor(
             addRecent(objectModel)
             startTimers()
 
+            // 通知全局会话（mini 播放条出现）
+            playbackSession.onSourceLoaded(path, objectModel.name ?: name)
+
             _uiState.update { it.copy(isLoading = false, isActive = true, currentIndex = 0) }
         } catch (e: Exception) {
             _uiState.update { it.copy(isLoading = false, error = e.message ?: "播放失败") }
@@ -118,6 +123,9 @@ class AudioPlayerViewModel @Inject constructor(
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _uiState.update { it.copy(isPlaying = isPlaying) }
+            playbackSession.onPlaybackChanged(
+                isPlaying, player.currentPosition, player.duration,
+            )
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -189,6 +197,9 @@ class AudioPlayerViewModel @Inject constructor(
                 delay(500)
                 currentPosMs = player.currentPosition
                 _uiState.update { it.copy(positionMs = player.currentPosition) }
+                playbackSession.onPlaybackChanged(
+                    player.isPlaying, player.currentPosition, player.duration,
+                )
             }
         }
     }

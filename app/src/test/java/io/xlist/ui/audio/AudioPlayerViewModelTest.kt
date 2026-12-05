@@ -131,6 +131,7 @@ class AudioPlayerViewModelTest {
             userStorage,
             preferencesStorage,
             manager,
+            io.xlist.player.PlaybackSession(manager),
         )
     }
 
