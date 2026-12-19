@@ -116,12 +116,19 @@ class AudioPlayerViewModelTest {
             }
         } as androidx.media3.common.Player
 
-    private fun makeVm(path: String, name: String): AudioPlayerViewModel {
+    private fun makeVm(
+        path: String,
+        name: String,
+        session: io.xlist.player.PlaybackSession? = null,
+        onPlayer: ((androidx.media3.common.Player) -> Unit)? = null,
+    ): AudioPlayerViewModel {
         val manager = PlaybackPlayerManager(ApplicationProvider.getApplicationContext<Context>())
         // 反射替换 player 为 fake（manager 的 player 是 val，测试用反射换）
         val field = PlaybackPlayerManager::class.java.getDeclaredField("player")
         field.isAccessible = true
-        field.set(manager, fakePlayer())
+        val fake = fakePlayer()
+        field.set(manager, fake)
+        onPlayer?.invoke(fake)
         return AudioPlayerViewModel(
             androidx.lifecycle.SavedStateHandle(mapOf("path" to path, "name" to name)),
             repository,
@@ -131,8 +138,44 @@ class AudioPlayerViewModelTest {
             userStorage,
             preferencesStorage,
             manager,
-            io.xlist.player.PlaybackSession(manager),
+            session ?: io.xlist.player.PlaybackSession(manager),
+            io.xlist.player.AudioQueueHolder(),
         )
+    }
+
+    @Test
+    fun reopeningSameSourceDoesNotRestartPlayback() = runBlocking {
+        // 从 mini 条点回播放页：同一首还在播，不能重新 setMediaItem/prepare（听感是顿一下）
+        val manager = PlaybackPlayerManager(ApplicationProvider.getApplicationContext<Context>())
+        val field = PlaybackPlayerManager::class.java.getDeclaredField("player")
+        field.isAccessible = true
+        val fake = fakePlayer()
+        field.set(manager, fake)
+        val session = io.xlist.player.PlaybackSession(manager)
+        session.onSourceLoaded("/music/", "song.mp3")
+        session.onPlaybackChanged(true, 12_000, 180_000)
+
+        val vm = AudioPlayerViewModel(
+            androidx.lifecycle.SavedStateHandle(mapOf("path" to "/music/", "name" to "song.mp3")),
+            repository,
+            strmResolver,
+            db.progressDao(),
+            db.recentDao(),
+            userStorage,
+            preferencesStorage,
+            manager,
+            session,
+            io.xlist.player.AudioQueueHolder(),
+        )
+        awaitUntil(5_000) { !vm.uiState.value.isLoading }
+
+        val state = vm.uiState.first()
+        assertTrue(state.isActive)
+        assertEquals("song.mp3", state.name)
+        assertEquals(null, state.error)
+        // 没有重新走起播链路（fs/get）
+        assertEquals(0, server.requestCount)
+        vm.viewModelScope.cancel()
     }
 
     @Test

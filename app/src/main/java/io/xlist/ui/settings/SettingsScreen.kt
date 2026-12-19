@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
+import io.xlist.ui.icons.Icons
+import io.xlist.ui.icons.ArrowBack
+import io.xlist.ui.icons.AccountCircle
+import io.xlist.ui.icons.Add
+import io.xlist.ui.icons.Delete
+import io.xlist.ui.icons.Download
+import io.xlist.ui.icons.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -43,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.xlist.data.db.ServerEntity
+import io.xlist.player.DoubleTapMode
+import io.xlist.player.PlayerGestureSettings
 
 /**
  * 设置页（对应 Flutter 版 setting/view.dart + server/view.dart）：
@@ -55,9 +59,12 @@ fun SettingsRoute(
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val addServerState by viewModel.addServerState.collectAsStateWithLifecycle()
 
     // 删除确认（对应 showOkCancelAlertDialog）
     var pendingDelete by remember { mutableStateOf<ServerEntity?>(null) }
+    var showAddServer by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<ServerEntity?>(null) }
 
     SettingsScreen(
         uiState = uiState,
@@ -71,6 +78,15 @@ fun SettingsRoute(
         onLayoutType = viewModel::setLayoutType,
         onSwitchServer = viewModel::switchServer,
         onRequestDelete = { pendingDelete = it },
+        onAddServer = { showAddServer = true },
+        onEditServer = { editing = it },
+        onDoubleTapMode = viewModel::setDoubleTapMode,
+        onSeekSeconds = viewModel::setSeekSeconds,
+        onLongPressSpeed = viewModel::setLongPressSpeed,
+        onVolumeSensitivity = viewModel::setVolumeSensitivity,
+        onBrightnessSensitivity = viewModel::setBrightnessSensitivity,
+        onToggleLockGestureExempt = viewModel::setLockGestureExempt,
+        onToggleEnableShrinkVideo = viewModel::setEnableShrinkVideo,
     )
 
     pendingDelete?.let { server ->
@@ -85,6 +101,50 @@ fun SettingsRoute(
                 }) { Text("删除") }
             },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("取消") } },
+        )
+    }
+
+    // 添加服务器（对话框状态机在 VM 的 AddServerHandler 上）
+    if (showAddServer) {
+        io.xlist.ui.home.AddServerDialog(
+            isTesting = addServerState.isTesting,
+            testResult = addServerState.testResult,
+            onTest = { url, username, password, otp ->
+                viewModel.testServer(url, username, password, otp)
+            },
+            onSave = { url, username, password ->
+                viewModel.addServer(url, username, password)
+                showAddServer = false
+                viewModel.resetAddServerState()
+            },
+            onDismiss = {
+                showAddServer = false
+                viewModel.resetAddServerState()
+            },
+        )
+    }
+
+    // 编辑服务器（预填现有值，保存走 updateServer）
+    editing?.let { server ->
+        io.xlist.ui.home.AddServerDialog(
+            title = "编辑服务器",
+            initialUrl = server.url,
+            initialUsername = server.username,
+            initialPassword = viewModel.decryptedPassword(server),
+            isTesting = addServerState.isTesting,
+            testResult = addServerState.testResult,
+            onTest = { url, username, password, otp ->
+                viewModel.testServer(url, username, password, otp)
+            },
+            onSave = { url, username, password ->
+                viewModel.updateServer(server, url, username, password)
+                editing = null
+                viewModel.resetAddServerState()
+            },
+            onDismiss = {
+                editing = null
+                viewModel.resetAddServerState()
+            },
         )
     }
 }
@@ -103,6 +163,15 @@ fun SettingsScreen(
     onLayoutType: (Int) -> Unit,
     onSwitchServer: (ServerEntity, (Boolean) -> Unit) -> Unit,
     onRequestDelete: (ServerEntity) -> Unit,
+    onAddServer: () -> Unit,
+    onEditServer: (ServerEntity) -> Unit,
+    onDoubleTapMode: (DoubleTapMode) -> Unit = {},
+    onSeekSeconds: (Int) -> Unit = {},
+    onLongPressSpeed: (Float) -> Unit = {},
+    onVolumeSensitivity: (Float) -> Unit = {},
+    onBrightnessSensitivity: (Float) -> Unit = {},
+    onToggleLockGestureExempt: (Boolean) -> Unit = {},
+    onToggleEnableShrinkVideo: (Boolean) -> Unit = {},
 ) {
     Scaffold(
         topBar = {
@@ -138,7 +207,27 @@ fun SettingsScreen(
                         server = server,
                         isCurrent = server.id == uiState.serverId,
                         onSwitch = { onSwitchServer(server) { } },
+                        onEdit = { onEditServer(server) },
                         onDelete = { onRequestDelete(server) },
+                    )
+                }
+            }
+
+            // 添加服务器入口（对应 Flutter 版 server 页的添加按钮）
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onAddServer)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(14.dp))
+                    Text(
+                        "添加服务器",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
@@ -152,6 +241,24 @@ fun SettingsScreen(
                 SwitchRow("后台播放", uiState.isBackgroundPlay, onToggleBackgroundPlay)
                 SwitchRow("硬件解码", uiState.isHardwareDecode, onToggleHardwareDecode)
                 SwitchRow("显示预览图", uiState.isShowPreview, onToggleShowPreview)
+            }
+
+            item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
+
+            // ============ 播放手势（对齐 xiaomiao-player 手势规格）============
+            item { SectionTitle("播放手势") }
+            item {
+                GestureDoubleTapRow(uiState.gesture.doubleTapMode, onDoubleTapMode)
+                GestureSeekSecondsRow(uiState.gesture.seekSeconds, onSeekSeconds)
+                GestureLongPressSpeedRow(uiState.gesture.longPressSpeed, onLongPressSpeed)
+                GestureSensitivityRow(
+                    volume = uiState.gesture.volumeSensitivity,
+                    brightness = uiState.gesture.brightnessSensitivity,
+                    onVolume = onVolumeSensitivity,
+                    onBrightness = onBrightnessSensitivity,
+                )
+                SwitchRow("锁定状态豁免双击", uiState.gesture.lockGestureExempt, onToggleLockGestureExempt)
+                SwitchRow("允许双指缩小画面", uiState.gesture.enableShrinkVideo, onToggleEnableShrinkVideo)
             }
 
             item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
@@ -199,6 +306,7 @@ private fun ServerRow(
     server: ServerEntity,
     isCurrent: Boolean,
     onSwitch: () -> Unit,
+    onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Row(
@@ -227,6 +335,9 @@ private fun ServerRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+        IconButton(onClick = onEdit) {
+            Icon(Icons.Filled.Edit, contentDescription = "编辑", tint = MaterialTheme.colorScheme.outline)
         }
         if (!isCurrent) {
             IconButton(onClick = onDelete) {
@@ -282,3 +393,119 @@ private fun LayoutTypeRow(current: Int, onSelect: (Int) -> Unit) {
         }
     }
 }
+
+// ============ 播放手势 ============
+
+@Composable
+private fun GestureDoubleTapRow(current: DoubleTapMode, onSelect: (DoubleTapMode) -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Text("双击行为", style = MaterialTheme.typography.bodyLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+            listOf(
+                "暂停/播放" to DoubleTapMode.PAUSE,
+                "左退右进" to DoubleTapMode.SEEK,
+                "混合" to DoubleTapMode.MIXED,
+            ).forEach { (label, mode) ->
+                FilterChip(
+                    selected = current == mode,
+                    onClick = { onSelect(mode) },
+                    label = { Text(label) },
+                )
+            }
+        }
+        Text(
+            text = when (current) {
+                DoubleTapMode.PAUSE -> "任意位置双击都是播放/暂停"
+                DoubleTapMode.SEEK -> "左半屏快退、右半屏快进"
+                DoubleTapMode.MIXED -> "中央 40% 暂停，左右各 30% 快退/快进"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun GestureSeekSecondsRow(current: Int, onSelect: (Int) -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Text("快进/快退秒数", style = MaterialTheme.typography.bodyLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+            PlayerGestureSettings.seekSecondsOptions.forEach { seconds ->
+                FilterChip(
+                    selected = current == seconds,
+                    onClick = { onSelect(seconds) },
+                    label = { Text("${seconds}s") },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GestureLongPressSpeedRow(current: Float, onSelect: (Float) -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Text("长按倍速", style = MaterialTheme.typography.bodyLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+            PlayerGestureSettings.longPressSpeedOptions.forEach { speed ->
+                FilterChip(
+                    selected = kotlin.math.abs(current - speed) < 0.01f,
+                    onClick = { onSelect(speed) },
+                    label = { Text(formatSpeedLabel(speed)) },
+                )
+            }
+        }
+        Text(
+            text = "长按 0.5 秒进入该倍速，长按期间左右滑动可临时调速",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun GestureSensitivityRow(
+    volume: Float,
+    brightness: Float,
+    onVolume: (Float) -> Unit,
+    onBrightness: (Float) -> Unit,
+) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Text("手势灵敏度", style = MaterialTheme.typography.bodyLarge)
+        Text(
+            text = "音量（右半屏上下滑）",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+            PlayerGestureSettings.sensitivityOptions.forEach { value ->
+                FilterChip(
+                    selected = kotlin.math.abs(volume - value) < 0.01f,
+                    onClick = { onVolume(value) },
+                    label = { Text("${value}x") },
+                )
+            }
+        }
+        Text(
+            text = "亮度（左半屏上下滑）",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+            PlayerGestureSettings.sensitivityOptions.forEach { value ->
+                FilterChip(
+                    selected = kotlin.math.abs(brightness - value) < 0.01f,
+                    onClick = { onBrightness(value) },
+                    label = { Text("${value}x") },
+                )
+            }
+        }
+    }
+}
+
+/** 倍速标签：整数不带小数（2x），半档保留一位（1.5x） */
+private fun formatSpeedLabel(speed: Float): String =
+    if (speed % 1f == 0f) "${speed.toInt()}x" else "${speed}x"

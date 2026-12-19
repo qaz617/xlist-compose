@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import io.xlist.ui.icons.Icons
+import io.xlist.ui.icons.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -166,40 +166,43 @@ private fun PdfContent(rawUrl: String) {
 
     LaunchedEffect(rawUrl) {
         runCatching {
-            // 下载到缓存（PdfRenderer 只吃本地文件 fd）
-            val client = okhttp3.OkHttpClient()
-            val request = okhttp3.Request.Builder().url(rawUrl).build()
-            client.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) throw IllegalStateException("下载失败: HTTP ${resp.code}")
-                val tmp = java.io.File(context.cacheDir, "pdf_preview_${rawUrl.hashCode()}.pdf")
-                resp.body?.byteStream()?.use { input ->
-                    tmp.outputStream().use { output -> input.copyTo(output) }
-                }
-                // PdfRenderer 逐页渲染
-                android.os.ParcelFileDescriptor.open(
-                    tmp, android.os.ParcelFileDescriptor.MODE_READ_ONLY,
-                ).use { fd ->
-                    android.graphics.pdf.PdfRenderer(fd).use { renderer ->
-                        val bitmaps = mutableListOf<android.graphics.Bitmap>()
-                        for (i in 0 until renderer.pageCount) {
-                            renderer.openPage(i).use { page ->
-                                // 按屏幕宽缩放（PdfRenderer 默认 72dpi 太小）
-                                val scale = 2
-                                val bitmap = android.graphics.Bitmap.createBitmap(
-                                    page.width * scale, page.height * scale,
-                                    android.graphics.Bitmap.Config.ARGB_8888,
-                                )
-                                bitmap.eraseColor(android.graphics.Color.WHITE)
-                                page.render(bitmap, null, null,
-                                    android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                bitmaps.add(bitmap)
-                            }
-                        }
-                        pages = bitmaps
+            // 阻塞下载 + PdfRenderer 必须下 IO 线程（主线程 execute() 真机抛 NetworkOnMainThreadException）
+            val pagesResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                // 下载到缓存（PdfRenderer 只吃本地文件 fd）
+                val client = okhttp3.OkHttpClient()
+                val request = okhttp3.Request.Builder().url(rawUrl).build()
+                client.newCall(request).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IllegalStateException("下载失败: HTTP ${resp.code}")
+                    val tmp = java.io.File(context.cacheDir, "pdf_preview_${rawUrl.hashCode()}.pdf")
+                    resp.body?.byteStream()?.use { input ->
+                        tmp.outputStream().use { output -> input.copyTo(output) }
                     }
+                    // PdfRenderer 逐页渲染
+                    android.os.ParcelFileDescriptor.open(
+                        tmp, android.os.ParcelFileDescriptor.MODE_READ_ONLY,
+                    ).use { fd ->
+                        android.graphics.pdf.PdfRenderer(fd).use { renderer ->
+                            val bitmaps = mutableListOf<android.graphics.Bitmap>()
+                            for (i in 0 until renderer.pageCount) {
+                                renderer.openPage(i).use { page ->
+                                    // 按屏幕宽缩放（PdfRenderer 默认 72dpi 太小）
+                                    val scale = 2
+                                    val bitmap = android.graphics.Bitmap.createBitmap(
+                                        page.width * scale, page.height * scale,
+                                        android.graphics.Bitmap.Config.ARGB_8888,
+                                    )
+                                    bitmap.eraseColor(android.graphics.Color.WHITE)
+                                    page.render(bitmap, null, null,
+                                        android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                    bitmaps.add(bitmap)
+                                }
+                            }
+                            bitmaps
+                        }
+                    }.also { tmp.delete() }
                 }
-                tmp.delete()
             }
+            pages = pagesResult
         }.onFailure { error = it.message }
     }
 

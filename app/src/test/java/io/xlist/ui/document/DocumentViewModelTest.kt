@@ -95,6 +95,7 @@ class DocumentViewModelTest {
         db.recentDao(),
         userStorage,
         OkHttpClient(),
+        io.xlist.data.repository.DownloadLinkBuilder(repository, userStorage),
     )
 
     private fun objectResponse(name: String, rawUrl: String): MockResponse =

@@ -16,14 +16,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
+import io.xlist.ui.icons.Icons
+import io.xlist.ui.icons.Refresh
+import io.xlist.ui.icons.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -147,14 +145,16 @@ fun HomeScreen(
         val pullState = rememberPullToRefreshState()
         PullToRefreshBox(
             state = pullState,
-            isRefreshing = uiState.isLoading,
+            // 指示器互斥：有内容=刷新（顶部小转圈），无内容=首载（中央大转圈）
+            isRefreshing = uiState.isLoading && uiState.objects.isNotEmpty(),
             onRefresh = onRefresh,
             modifier = Modifier.padding(padding).fillMaxSize(),
         ) {
             when {
-                uiState.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
+                uiState.isLoading && uiState.objects.isEmpty() ->
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
                 uiState.serverId == 0 -> EmptyServerContent(onAddServer = onAddServer)
                 uiState.objects.isEmpty() -> EmptyContent("目录为空")
                 else -> ObjectListContent(uiState, onOpenFolder, onOpenFile)
@@ -192,7 +192,7 @@ private fun ObjectListContent(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(8.dp),
         ) {
-            items(uiState.objects, key = { it.name ?: it.hashCode().toString() }) { obj ->
+            itemsIndexed(uiState.objects, key = { index, obj -> "${obj.name ?: ""}#$index" }) { _, obj ->
                 ObjectGridItem(obj) {
                     if (obj.type == 1) onOpenFolder(childPath, obj.name ?: "")
                     else onOpenFile(childPath, obj.name ?: "")
@@ -204,7 +204,7 @@ private fun ObjectListContent(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(vertical = 4.dp),
         ) {
-            items(uiState.objects, key = { it.name ?: it.hashCode().toString() }) { obj ->
+            itemsIndexed(uiState.objects, key = { index, obj -> "${obj.name ?: ""}#$index" }) { _, obj ->
                 ObjectListItem(obj) {
                     if (obj.type == 1) onOpenFolder(childPath, obj.name ?: "")
                     else onOpenFile(childPath, obj.name ?: "")
@@ -223,12 +223,7 @@ private fun ObjectListItem(obj: ObjectModel, onClick: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = if (obj.type == 1) Icons.Filled.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
-            contentDescription = null,
-            tint = if (obj.type == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-            modifier = Modifier.size(28.dp),
-        )
+        io.xlist.ui.common.FileIcon(obj, 28.dp)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -259,12 +254,7 @@ private fun ObjectGridItem(obj: ObjectModel, onClick: () -> Unit) {
             .padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            imageVector = if (obj.type == 1) Icons.Filled.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
-            contentDescription = null,
-            tint = if (obj.type == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-            modifier = Modifier.size(44.dp),
-        )
+        io.xlist.ui.common.FileIcon(obj, 44.dp)
         Spacer(Modifier.height(6.dp))
         Text(
             text = Formatters.fileName(obj.name ?: ""),

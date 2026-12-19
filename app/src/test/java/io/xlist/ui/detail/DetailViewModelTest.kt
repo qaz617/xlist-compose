@@ -85,12 +85,17 @@ class DetailViewModelTest {
         )
     }
 
+    /** 可逆假加密（Robolectric 无 AndroidKeyStore）：验证「落库为密文、读出还原」的接线 */
+    private val cipher = io.xlist.data.security.FakePasswordCipher()
+
     private fun makeVm(path: String, name: String): DetailViewModel = DetailViewModel(
         androidx.lifecycle.SavedStateHandle(mapOf("path" to path, "name" to name)),
         repository,
         db.passwordManagerDao(),
+        cipher,
         preferencesStorage,
         io.xlist.data.repository.FileOperations(repository, db.favoriteDao(), userStorage),
+        io.xlist.player.AudioQueueHolder(),
     )
 
     private fun awaitUntil(timeoutMs: Long, condition: () -> Boolean) {
@@ -119,6 +124,23 @@ class DetailViewModelTest {
     }
 
     @Test
+    fun refreshKeepsListVisibleWhileLoading() = runBlocking {
+        server.enqueue(listResponse("sub1", "sub2"))
+        val vm = makeVm("/", "media/")
+        awaitUntil(5_000) { vm.uiState.value.objects.size == 2 }
+
+        // 刷新请求挂起（响应后补）：加载中列表不消失 —— 屏幕据此走「顶部小转圈」分支
+        vm.refresh()
+        awaitUntil(5_000) { vm.uiState.value.isLoading }
+        assertEquals(2, vm.uiState.value.objects.size)
+
+        server.enqueue(listResponse("sub1", "sub2")) // 挂起请求的响应
+        awaitUntil(5_000) { !vm.uiState.value.isLoading }
+        assertEquals(2, vm.uiState.value.objects.size)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
     fun savedPasswordIsUsedOnNextVisit() = runBlocking {
         // 第一次：403
         server.enqueue(MockResponse().setBody("""{"code":403,"message":"password required","data":null}"""))
@@ -141,10 +163,10 @@ class DetailViewModelTest {
         assertEquals(false, vm2.uiState.value.passwordRequired)
         vm2.viewModelScope.cancel()
 
-        // 密码已存库
+        // 密码已存库，且落库为密文（明文不进 Room）
         val saved = db.passwordManagerDao().findPasswordManagerByPath(0, "/private/")
         assertTrue(saved.isNotEmpty())
-        assertEquals("secret", saved.last().password)
+        assertEquals("enc:secret", saved.last().password)
     }
 
     @Test
@@ -164,7 +186,7 @@ class DetailViewModelTest {
         // 更新而非新增
         val saved = db.passwordManagerDao().findPasswordManagerByPath(0, "/x/")
         assertEquals(1, saved.size)
-        assertEquals("new", saved.last().password)
+        assertEquals("enc:new", saved.last().password)
         vm.viewModelScope.cancel()
     }
 }

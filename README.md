@@ -1,40 +1,61 @@
 # xlist-compose
 
-xlist（Flutter）的 Android 原生重构。Jetpack Compose + UDF 架构，播放器栈选型 Media3/ExoPlayer。
+[xlist](https://github.com/dinger114/xlist)（Flutter）的 Android 原生重写。Jetpack Compose + Media3。
 
-## 架构
+## 技术栈
 
-- UI 层：Compose 声明式 UI + ViewModel + StateFlow（单向数据流，不可变 UiState）
-- 数据层：Retrofit/OkHttp（AList `/api/fs/*`）+ Room（server/recent/favorite/password_manager/download/progress）+ DataStore（token/偏好）
-- 领域层：可选，按需从 repository 抽纯逻辑
-- DI：Hilt
-- 播放器：Media3 ExoPlayer；音频走 `PlaybackService`（MediaSessionService，全局常驻），视频随页面生命周期
-- 下载：WorkManager + HiltWorker
-- 性能：R8 + shrinkResources（release 默认开），后续加 Baseline Profile / Macrobenchmark
-
-## 与 Flutter 版的映射
-
-| Flutter | Compose 版 |
+| 领域 | 选型 |
 | --- | --- |
-| GetX controller/binding | ViewModel + hiltViewModel |
-| Get.arguments | Navigation Compose nav args |
-| dio + DioInterceptors | OkHttp interceptor（token 注入） |
-| floor | Room（注解同源） |
-| GetStorage | DataStore Preferences |
-| audio_service | Media3 MediaSessionService |
-| flutter_downloader | WorkManager |
-| cached_network_image | Coil 3 |
-| theme_bridge（双 Material 桥接） | 不需要，Material3 一套 |
-| media_kit (libmpv) | Media3 ExoPlayer |
+| UI | Compose + Material3，ViewModel + StateFlow 单向数据流 |
+| 网络 | Retrofit + OkHttp（AList `/api/fs/*`），token 由拦截器注入 |
+| 存储 | Room（服务器/最近/收藏/进度/密码）+ DataStore Preferences（偏好） |
+| 播放 | Media3 ExoPlayer；音频常驻 `PlaybackService`（MediaSessionService），视频随页面 |
+| 下载 | WorkManager + HiltWorker |
+| DI | Hilt |
+| 图片 | Coil 3 |
+| 最低版本 | Android 7.0（API 24），targetSdk 36 |
+
+## 功能
+
+- 文件浏览：多服务器、目录下钻、排序、搜索
+- 预览：图片（缩放翻页）、音频、视频（手势层）、文档（Markdown / 代码 / PDF）
+- 播放器手势：整屏横滑 = 90s 进度、左/右 30% 双击快退/快进、中央 40% 双击暂停、竖滑音量亮度、长按倍速、双指缩放
+- 音频：播放队列、定时停止（倒计时 / 播完本曲）、mini 播放条全局常驻
+- 文件操作：重命名/移动/复制/删除/收藏
+- 下载管理、设置页
 
 ## 构建
 
 ```bash
+export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 ./gradlew :app:assembleDebug
 ```
 
-JDK 17（`/usr/libexec/java_home -v 17`），AGP 9.1.0 / Kotlin 2.4.0 / Gradle 9.3.1（与 Flutter 侧 android/ 对齐）。
+AGP 9.1.0 / Kotlin 2.4.0 / Gradle 9.3.1。单测需 JDK 21+（Robolectric 跑 SDK 36 的下限），本机默认 27。
 
-## 状态
+```bash
+./gradlew :app:testDebugUnitTest
+```
 
-立项骨架。Home/Settings 两屏 + PlaybackService 已就位，数据层待建。
+发版与 CI 见 [.github/README.md](.github/README.md)。
+
+## 结构
+
+```
+app/
+  src/main/java/io/xlist/
+    data/         网络、数据库、DataStore、仓库
+    player/       播放器单例、MediaSessionService、播放模式
+    ui/           各屏 Screen + ViewModel
+      audio/      音频播放页、队列、定时停止
+      player/     视频播放 + 手势层
+      icons/      本地图标集（替代 material-icons-extended）
+  src/test/       单测（215 例）
+baselineprofile/  真机生成 Baseline Profile
+```
+
+## 说明
+
+- **图标**：不依赖 `material-icons-extended`（10661 个图标，debug 多 13.7MB）。实际用到的 46 个由 `tools/gen_icons.py` 从 AOSP 源码生成到 `ui/icons/XlistIcons.kt`，新增图标改脚本重跑即可。
+- **debug 包不含 ui-tooling**：项目零 `@Preview`，需要时加 `-PcomposeTooling`。
+- **签名**：本地读 `keystore.properties`，CI 读 `XLIST_KEYSTORE_*` 环境变量；都没有则 release 不签名（不阻塞编译）。

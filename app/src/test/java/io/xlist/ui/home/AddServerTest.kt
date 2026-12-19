@@ -85,8 +85,10 @@ class AddServerTest {
         }
     }
 
+    private val cipher = io.xlist.data.security.FakePasswordCipher()
+
     private fun makeVm(): HomeViewModel =
-        HomeViewModel(repository, db.serverDao(), userStorage, preferencesStorage)
+        HomeViewModel(repository, db.serverDao(), userStorage, preferencesStorage, cipher)
 
     @Test
     fun guestTestPassesWhenMeSucceeds() = runBlocking {

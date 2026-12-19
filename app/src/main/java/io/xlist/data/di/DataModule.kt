@@ -43,12 +43,20 @@ class AuthInterceptor @Inject constructor(
         // serverUrl 形如 https://host[:port][/path]。用 Uri 解析拆 host/port，
         // 直接把 host 字符串塞给 HttpUrl.Builder.host 会把 "host:port" 当非法 host
         // （实测 MockWebServer 场景炸 IllegalArgumentException: unexpected host）。
-        val parsed = android.net.Uri.parse(serverUrl)
+        //
+        // 只重写占位 baseUrl 的请求（精确匹配 Retrofit 占位 'http://localhost/'，默认 80 端口）——
+        // rawUrl 直链（/d、CDN 外链、MockWebServer）已带真实地址，重写会把外链改坏。
+        val isPlaceholder =
+            request.url.scheme == "http" && request.url.host == "localhost" && request.url.port == 80
         val builder = request.url.newBuilder()
-            .scheme(if (parsed.scheme == "https") "https" else "http")
-            .host(parsed.host ?: "localhost")
-        val port = parsed.port
-        if (port != -1) builder.port(port)
+        if (isPlaceholder) {
+            val parsed = android.net.Uri.parse(serverUrl)
+            builder
+                .scheme(if (parsed.scheme == "https") "https" else "http")
+                .host(parsed.host ?: "localhost")
+            val port = parsed.port
+            if (port != -1) builder.port(port)
+        }
         val url = builder.build()
 
         val newRequest = request.newBuilder()
@@ -71,7 +79,9 @@ object DataModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): XlistDatabase =
         Room.databaseBuilder(context, XlistDatabase::class.java, XlistDatabase.NAME)
-            .fallbackToDestructiveMigration() // 立项期 schema 未冻结；发版前换成正式 Migration
+            // 正式迁移：schema 变更必须提供 Migration（见 XlistDatabase.MIGRATIONS），
+            // 不再 fallbackToDestructiveMigration —— 升级清库会把服务器/密码/进度全抹掉
+            .addMigrations(*XlistDatabase.MIGRATIONS)
             .build()
 
     @Provides
@@ -84,6 +94,12 @@ object DataModule {
     fun providePasswordManagerDao(db: XlistDatabase) = db.passwordManagerDao()
     @Provides
     fun provideDownloadDao(db: XlistDatabase) = db.downloadDao()
+
+    /** 目录密码落库加密（报告 P1）：Keystore AES/GCM，密钥不出安全硬件 */
+    @Provides
+    @Singleton
+    fun providePasswordCipher(): io.xlist.data.security.PasswordCipher =
+        io.xlist.data.security.KeystorePasswordCipher()
     @Provides
     fun provideProgressDao(db: XlistDatabase) = db.progressDao()
 

@@ -1,12 +1,23 @@
 # Built
 build/
 .gradle/
+.kotlin/
 local.properties
+
+# 打包产物（CI 出，本地测试包不进库）
+*.apk
+*.aab
+
+# Baseline Profile 生成物：由 :baselineprofile 跑真机产出，
+# 真正的输入是 baselineprofile/src/.../BaselineProfileGenerator.kt
+app/src/release/generated/
+
+# Release 签名（口令/私钥不进版本库）
+keystore.properties
+*.jks
+*.keystore
 
 # IDE
 .idea/
 *.iml
 .DS_Store
-
-# Kotlin
-.kotlin/

@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.xlist.data.constants.PreviewTypes
+import io.xlist.player.DoubleTapMode
+import io.xlist.player.PlayerGestureSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -69,6 +71,14 @@ class PreferencesStorage @Inject constructor(@dagger.hilt.android.qualifiers.App
         val LAYOUT_TYPE = intPreferencesKey("layoutType")
         val PLAY_MODE = intPreferencesKey("playMode")
         val BACKUP_PATH = stringPreferencesKey("backupPath")
+        // 手势 / 播放器偏好（对应 xiaomiao-player 的 player_controls_* ）
+        val DOUBLE_TAP_MODE = intPreferencesKey("playerDoubleTapMode")
+        val SEEK_SECONDS = intPreferencesKey("playerSeekSeconds")
+        val LONG_PRESS_SPEED = stringPreferencesKey("playerLongPressSpeed")
+        val VOLUME_SENSITIVITY = stringPreferencesKey("playerVolumeSensitivity")
+        val BRIGHTNESS_SENSITIVITY = stringPreferencesKey("playerBrightnessSensitivity")
+        val LOCK_GESTURE_EXEMPT = stringPreferencesKey("playerLockGestureExempt")
+        val ENABLE_SHRINK_VIDEO = stringPreferencesKey("playerEnableShrinkVideo")
     }
 
     val isFirstOpen: Flow<Boolean> =
@@ -101,6 +111,21 @@ class PreferencesStorage @Inject constructor(@dagger.hilt.android.qualifiers.App
     val backupPath: Flow<String> =
         context.preferencesDataStore.data.map { it[Keys.BACKUP_PATH] ?: "/xlist_backup" }
 
+    // ============ 手势 / 播放器偏好（默认值对齐 xiaomiao-player） ============
+
+    /** 播放页手势配置（双击模式 / 快进秒数 / 长按倍速 / 灵敏度 / 锁定豁免 / 缩放） */
+    val gestureSettings: Flow<PlayerGestureSettings> = context.preferencesDataStore.data.map { prefs ->
+        PlayerGestureSettings(
+            doubleTapMode = DoubleTapMode.fromIndex(prefs[Keys.DOUBLE_TAP_MODE] ?: 2),
+            seekSeconds = prefs[Keys.SEEK_SECONDS] ?: 10,
+            longPressSpeed = prefs[Keys.LONG_PRESS_SPEED]?.toFloatOrNull() ?: 2f,
+            volumeSensitivity = prefs[Keys.VOLUME_SENSITIVITY]?.toFloatOrNull() ?: 1f,
+            brightnessSensitivity = prefs[Keys.BRIGHTNESS_SENSITIVITY]?.toFloatOrNull() ?: 1f,
+            lockGestureExempt = (prefs[Keys.LOCK_GESTURE_EXEMPT] ?: "false") == "true",
+            enableShrinkVideo = (prefs[Keys.ENABLE_SHRINK_VIDEO] ?: "true") == "true",
+        )
+    }
+
     suspend fun setFirstOpen(value: Boolean) =
         context.preferencesDataStore.edit { it[Keys.IS_FIRST_OPEN] = value.toString() }
     suspend fun setAutoPlay(value: Boolean) =
@@ -127,4 +152,21 @@ class PreferencesStorage @Inject constructor(@dagger.hilt.android.qualifiers.App
         context.preferencesDataStore.edit { it[Keys.PLAY_MODE] = value }
     suspend fun setBackupPath(value: String) =
         context.preferencesDataStore.edit { it[Keys.BACKUP_PATH] = value }
+
+    // ============ 手势 / 播放器偏好 ============
+
+    suspend fun setDoubleTapMode(value: Int) =
+        context.preferencesDataStore.edit { it[Keys.DOUBLE_TAP_MODE] = value }
+    suspend fun setSeekSeconds(value: Int) =
+        context.preferencesDataStore.edit { it[Keys.SEEK_SECONDS] = value }
+    suspend fun setLongPressSpeed(value: Float) =
+        context.preferencesDataStore.edit { it[Keys.LONG_PRESS_SPEED] = value.toString() }
+    suspend fun setVolumeSensitivity(value: Float) =
+        context.preferencesDataStore.edit { it[Keys.VOLUME_SENSITIVITY] = value.toString() }
+    suspend fun setBrightnessSensitivity(value: Float) =
+        context.preferencesDataStore.edit { it[Keys.BRIGHTNESS_SENSITIVITY] = value.toString() }
+    suspend fun setLockGestureExempt(value: Boolean) =
+        context.preferencesDataStore.edit { it[Keys.LOCK_GESTURE_EXEMPT] = value.toString() }
+    suspend fun setEnableShrinkVideo(value: Boolean) =
+        context.preferencesDataStore.edit { it[Keys.ENABLE_SHRINK_VIDEO] = value.toString() }
 }

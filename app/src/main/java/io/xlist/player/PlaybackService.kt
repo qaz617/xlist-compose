@@ -23,7 +23,13 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        mediaSession = MediaSession.Builder(this, playerManager.player).build()
+        val session = MediaSession.Builder(this, playerManager.player).build()
+        mediaSession = session
+        // 关键：没有 MediaController 连接时，必须手动把 session 注册给通知管理器。
+        // 否则 media3 不会 post 媒体通知（也就不会 startForeground），
+        // startForegroundService 5s 内没 startForeground → 系统抛
+        // RemoteServiceException$ForegroundServiceDidNotStartInTimeException 直接崩。
+        addSession(session)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =

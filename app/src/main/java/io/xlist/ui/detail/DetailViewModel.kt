@@ -10,6 +10,7 @@ import io.xlist.data.db.PasswordManagerEntity
 import io.xlist.data.repository.AListException
 import io.xlist.data.repository.AListRepository
 import io.xlist.data.repository.FileOperations
+import io.xlist.data.security.PasswordCipher
 import io.xlist.data.storage.PreferencesStorage
 import io.xlist.ui.common.ObjectListSorter
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,8 +44,10 @@ class DetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val repository: AListRepository,
     private val passwordManagerDao: PasswordManagerDao,
+    private val passwordCipher: PasswordCipher,
     private val preferencesStorage: PreferencesStorage,
     private val fileOperations: FileOperations,
+    private val audioQueueHolder: io.xlist.player.AudioQueueHolder,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -86,7 +89,7 @@ class DetailViewModel @Inject constructor(
         // serverId 从 UserStorage 拿 —— 这里经 repository 的 AuthInterceptor 间接使用，
         // 密码查询用 serverId=0 占位（密码管理器按 server 隔离，接入多服务器切换时补全）
         val saved = passwordManagerDao.findPasswordManagerByPath(0, _uiState.value.fullPath)
-        if (saved.isNotEmpty()) password = saved.last().password
+        if (saved.isNotEmpty()) password = passwordCipher.decrypt(saved.last().password)
         refreshObjects()
     }
 
@@ -95,6 +98,7 @@ class DetailViewModel @Inject constructor(
     }
 
     private suspend fun refreshObjects(force: Boolean = false) {
+        _uiState.update { it.copy(isLoading = true) } // 刷新也走加载态：顶部小转圈要有反馈
         try {
             val data = repository.list(
                 path = _uiState.value.fullPath,
@@ -102,6 +106,11 @@ class DetailViewModel @Inject constructor(
                 refresh = force,
             )
             val sorted = ObjectListSorter.sort(data.content ?: emptyList(), _uiState.value.sortType)
+            // 音频队列交给播放页（队列体积太大，不能塞进导航路由）
+            audioQueueHolder.set(
+                _uiState.value.fullPath,
+                sorted.filter { io.xlist.ui.common.FileTypeChecker.isAudio(it.name ?: "") },
+            )
             _uiState.update {
                 it.copy(objects = sorted, isLoading = false, error = null, passwordRequired = false)
             }
@@ -120,13 +129,19 @@ class DetailViewModel @Inject constructor(
     fun submitPassword(pwd: String) {
         password = pwd
         viewModelScope.launch {
-            // 存密码：同 path 已有记录则更新，否则插入
+            // 存密码（落库前加密）：同 path 已有记录则更新，否则插入
             val existing = passwordManagerDao.findPasswordManagerByPath(0, _uiState.value.fullPath)
             if (existing.isNotEmpty()) {
-                passwordManagerDao.updatePasswordManager(existing.last().copy(password = pwd))
+                passwordManagerDao.updatePasswordManager(
+                    existing.last().copy(password = passwordCipher.encrypt(pwd)),
+                )
             } else {
                 passwordManagerDao.insertPasswordManager(
-                    PasswordManagerEntity(serverId = 0, path = _uiState.value.fullPath, password = pwd),
+                    PasswordManagerEntity(
+                        serverId = 0,
+                        path = _uiState.value.fullPath,
+                        password = passwordCipher.encrypt(pwd),
+                    ),
                 )
             }
             refreshObjects()

@@ -11,11 +11,13 @@ import io.xlist.data.repository.AListRepository
 import io.xlist.data.repository.StrmResolver
 import io.xlist.data.storage.UserStorage
 import io.xlist.ui.common.DocumentTypeChecker
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import javax.inject.Inject
@@ -53,6 +55,7 @@ class DocumentViewModel @Inject constructor(
     private val recentDao: RecentDao,
     private val userStorage: UserStorage,
     private val okHttpClient: OkHttpClient,
+    private val downloadLinkBuilder: io.xlist.data.repository.DownloadLinkBuilder,
 ) : ViewModel() {
 
     private val path: String = savedStateHandle["path"] ?: ""
@@ -77,7 +80,8 @@ class DocumentViewModel @Inject constructor(
                 else -> DocumentKind.WEB
             }
 
-            val rawUrl = objectModel.rawUrl ?: ""
+            val rawUrl = objectModel.rawUrl?.takeIf { it.isNotEmpty() }
+                ?: downloadLinkBuilder.build(path, objectModel) // raw_url 缺失 → /d 直链兜底
 
             // 代码/markdown：拉原始文本（对应 Flutter 版 Dio.get rawUrl）
             val text = if (kind == DocumentKind.MARKDOWN || kind == DocumentKind.CODE) {
@@ -102,17 +106,19 @@ class DocumentViewModel @Inject constructor(
         }
     }
 
-    private fun fetchText(objectModel: ObjectModel, rawUrl: String): String {
-        if (rawUrl.isEmpty()) throw IllegalStateException("文件没有可读取地址")
-        val request = Request.Builder()
-            .url(rawUrl)
-            .apply { strmResolver.headersFor(objectModel, rawUrl).forEach { (k, v) -> header(k, v) } }
-            .build()
-        okHttpClient.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("读取失败: HTTP ${resp.code}")
-            return resp.body?.string() ?: ""
+    private suspend fun fetchText(objectModel: ObjectModel, rawUrl: String): String =
+        // 阻塞网络必须下 IO 线程：主线程 execute() 真机抛 NetworkOnMainThreadException
+        withContext(Dispatchers.IO) {
+            if (rawUrl.isEmpty()) throw IllegalStateException("文件没有可读取地址")
+            val request = Request.Builder()
+                .url(rawUrl)
+                .apply { strmResolver.headersFor(objectModel, rawUrl).forEach { (k, v) -> header(k, v) } }
+                .build()
+            okHttpClient.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("读取失败: HTTP ${resp.code}")
+                resp.body?.string() ?: ""
+            }
         }
-    }
 
     private suspend fun addRecent(objectModel: ObjectModel) {
         val serverId = userStorage.currentServerId()

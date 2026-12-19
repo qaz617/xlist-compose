@@ -15,6 +15,7 @@ import io.xlist.data.repository.AListRepository
 import io.xlist.data.repository.StrmResolver
 import io.xlist.data.storage.PreferencesStorage
 import io.xlist.data.storage.UserStorage
+import io.xlist.player.PlayerGestureSettings
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Provider
 
@@ -38,6 +40,15 @@ data class VideoPlayerUiState(
     /** 播放列表（同目录视频，对应 Flutter 版 objects 过滤） */
     val playlist: List<ObjectModel> = emptyList(),
     val currentIndex: Int = -1,
+    /** 播放页手势配置（双击模式 / 快进秒数 / 长按倍速 / 灵敏度 / 锁定豁免） */
+    val gesture: PlayerGestureSettings = PlayerGestureSettings(),
+)
+
+/** 主线程读出的播放器快照（后台轮询用） */
+private data class PlayerSnapshot(
+    val positionMs: Long,
+    val bufferedMs: Long,
+    val durationMs: Long,
 )
 
 /**
@@ -71,8 +82,37 @@ class VideoPlayerViewModel @Inject constructor(
     private var progressJob: Job? = null
     private var currentPosMs: Long = 0
 
+    // 注意：viewModelScope 是 Main.immediate，构造期 launch 会同步跑 start()；
+    // 这里的 listener 必须在 init 之前声明，否则属性还没初始化就被 addListener（NPE）。
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _uiState.update { it.copy(isPlaying = isPlaying) }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val buffering = playbackState == Player.STATE_BUFFERING
+            _uiState.update {
+                it.copy(
+                    isBuffering = buffering,
+                    durationMs = if (playbackState == Player.STATE_READY) player.duration else it.durationMs,
+                )
+            }
+        }
+
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            _uiState.update { it.copy(error = error.errorCodeName) }
+        }
+    }
+
     init {
         viewModelScope.launch { start() }
+        // 手势配置（设置页改完立即生效，无需重进播放页）
+        viewModelScope.launch {
+            preferencesStorage.gestureSettings.collect { gesture ->
+                _uiState.update { it.copy(gesture = gesture) }
+            }
+        }
     }
 
     private suspend fun start() {
@@ -120,25 +160,6 @@ class VideoPlayerViewModel @Inject constructor(
         }
     }
 
-    private val playerListener = object : Player.Listener {
-        override fun onIsPlayingChanged(isPlaying: Boolean) {
-            _uiState.update { it.copy(isPlaying = isPlaying) }
-        }
-
-        override fun onPlaybackStateChanged(playbackState: Int) {
-            val buffering = playbackState == Player.STATE_BUFFERING
-            _uiState.update {
-                it.copy(
-                    isBuffering = buffering,
-                    durationMs = if (playbackState == Player.STATE_READY) player.duration else it.durationMs,
-                )
-            }
-        }
-
-        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-            _uiState.update { it.copy(error = error.errorCodeName) }
-        }
-    }
 
     /** 位置轮询（ExoPlayer 没有 position 流，用 500ms 轮询近似 Flutter 版 positionStream） */
     private var positionJob: Job? = null
@@ -164,11 +185,21 @@ class VideoPlayerViewModel @Inject constructor(
         positionJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
             while (true) {
                 delay(500)
-                currentPosMs = player.currentPosition
-                _uiState.update {
-                    it.copy(
+                // ExoPlayer 只能在 applicationLooper（main）访问：后台线程直接读
+                // 会抛 IllegalStateException: Player is accessed on the wrong thread
+                val snapshot = withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                    PlayerSnapshot(
                         positionMs = player.currentPosition,
                         bufferedMs = player.bufferedPosition,
+                        durationMs = player.duration,
+                    )
+                }
+                currentPosMs = snapshot.positionMs
+                _uiState.update {
+                    it.copy(
+                        positionMs = snapshot.positionMs,
+                        bufferedMs = snapshot.bufferedMs,
+                        durationMs = if (snapshot.durationMs > 0) snapshot.durationMs else it.durationMs,
                     )
                 }
             }
@@ -209,6 +240,19 @@ class VideoPlayerViewModel @Inject constructor(
     fun seekTo(positionMs: Long) {
         player.seekTo(positionMs)
         currentPosMs = positionMs
+    }
+
+    /** 用户选定倍速（长按临时倍速结束后恢复的基准） */
+    private var userSpeed = 1f
+
+    /** 临时倍速（长按手势用）：只改播放器，不改用户选定倍速 */
+    fun applyTemporarySpeed(speed: Float) {
+        player.playbackParameters = androidx.media3.common.PlaybackParameters(speed)
+    }
+
+    /** 长按结束：恢复用户选定倍速 */
+    fun restoreSpeed() {
+        player.playbackParameters = androidx.media3.common.PlaybackParameters(userSpeed)
     }
 
     fun clearError() {

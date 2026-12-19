@@ -3,8 +3,11 @@ package io.xlist.ui.settings
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import io.xlist.data.api.AListApi
+import io.xlist.data.api.NetworkDefaults
 import io.xlist.data.db.ServerEntity
 import io.xlist.data.db.XlistDatabase
+import io.xlist.data.repository.AListRepository
 import io.xlist.data.storage.PreferencesStorage
 import io.xlist.data.storage.UserStorage
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +19,8 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.runBlocking
 import androidx.lifecycle.viewModelScope
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +30,8 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
 /** SettingsViewModel：偏好开关落库、服务器切换/删除。 */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -49,7 +56,19 @@ class SettingsViewModelTest {
             userStorage.setServerId(0)
             userStorage.setToken("")
         }
-        vm = SettingsViewModel(db.serverDao(), userStorage, preferencesStorage)
+        // repository 只为构造 AddServerHandler（本组用例不走网络）
+        val retrofit = Retrofit.Builder()
+            .baseUrl("http://localhost/")
+            .client(OkHttpClient())
+            .addConverterFactory(NetworkDefaults.json.asConverterFactory("application/json".toMediaType()))
+            .build()
+        vm = SettingsViewModel(
+            db.serverDao(),
+            userStorage,
+            preferencesStorage,
+            AListRepository(retrofit.create(AListApi::class.java), userStorage),
+            io.xlist.data.security.FakePasswordCipher(),
+        )
     }
 
     @After
@@ -90,6 +109,90 @@ class SettingsViewModelTest {
 
         assertEquals(3, preferencesStorage.sortType.first())
         assertEquals(2, preferencesStorage.layoutType.first())
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun gestureSettingsPersistAndFlowBack() = runBlocking {
+        // 默认值（对齐 xiaomiao-player）：混合双击 / 10 秒 / 2.0x / 灵敏度 1.0
+        awaitUntil(5_000) { vm.uiState.value.gesture == io.xlist.player.PlayerGestureSettings() }
+
+        vm.setDoubleTapMode(io.xlist.player.DoubleTapMode.SEEK)
+        vm.setSeekSeconds(15)
+        vm.setLongPressSpeed(3f)
+        vm.setVolumeSensitivity(1.5f)
+        vm.setBrightnessSensitivity(0.5f)
+        vm.setLockGestureExempt(true)
+        vm.setEnableShrinkVideo(false)
+
+        awaitUntil(5_000) {
+            val g = vm.uiState.value.gesture
+            g.doubleTapMode == io.xlist.player.DoubleTapMode.SEEK &&
+                g.seekSeconds == 15 &&
+                g.longPressSpeed == 3f &&
+                g.volumeSensitivity == 1.5f &&
+                g.brightnessSensitivity == 0.5f &&
+                g.lockGestureExempt &&
+                !g.enableShrinkVideo
+        }
+
+        // 落库校验（重进播放页/设置页读到的就是这份）
+        val persisted = preferencesStorage.gestureSettings.first()
+        assertEquals(io.xlist.player.DoubleTapMode.SEEK, persisted.doubleTapMode)
+        assertEquals(15, persisted.seekSeconds)
+        assertEquals(3f, persisted.longPressSpeed)
+        assertEquals(1.5f, persisted.volumeSensitivity)
+        assertEquals(0.5f, persisted.brightnessSensitivity)
+        assertTrue(persisted.lockGestureExempt)
+        assertFalse(persisted.enableShrinkVideo)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun addServerInsertsEncryptsAndSwitches() = runBlocking {
+        vm.addServer("https://new.example.com/", "u", "p")
+        awaitUntil(5_000) { runBlocking { userStorage.currentServerId() > 0 } }
+
+        val id = userStorage.currentServerId()
+        val saved = db.serverDao().findServerById(id)
+        assertEquals("https://new.example.com", saved?.url) // 尾斜杠已归一
+        // 服务器密码落库为密文（明文不进 Room）
+        assertEquals("enc:p", saved?.password)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun updateServerRewritesRowAndSyncsSession() = runBlocking {
+        val id = db.serverDao().insertServer(
+            ServerEntity(url = "https://old.example.com", type = 0, username = "u", password = "oldpw"),
+        ).toInt()
+        runBlocking {
+            userStorage.setServerId(id)
+            userStorage.setServerUrl("https://old.example.com")
+            userStorage.setToken("tok")
+        }
+
+        val server = db.serverDao().findServerById(id)!!
+        // 编辑对话框预填密码走解密（FakePasswordCipher：无前缀旧明文原样回显）
+        assertEquals("oldpw", vm.decryptedPassword(server))
+
+        vm.updateServer(server, "https://new.example.com/", "u2", "newpw")
+        // 等到「库行 + 会话同步」都完成（updateServer 是先落库后同步会话）
+        awaitUntil(5_000) {
+            runBlocking {
+                db.serverDao().findServerById(id)?.url == "https://new.example.com" &&
+                    userStorage.currentServerUrl() == "https://new.example.com" &&
+                    userStorage.currentToken() == ""
+            }
+        }
+
+        val saved = db.serverDao().findServerById(id)!!
+        assertEquals("https://new.example.com", saved.url) // 尾斜杠已归一
+        assertEquals("u2", saved.username)
+        assertEquals("enc:newpw", saved.password) // 落库为密文
+        // 当前服务器：会话 URL 同步 + token 清空（下次进 Home 重登录）
+        assertEquals("https://new.example.com", userStorage.currentServerUrl())
+        assertEquals("", userStorage.currentToken())
         vm.viewModelScope.cancel()
     }
 

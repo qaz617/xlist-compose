@@ -62,6 +62,12 @@ class HomeViewModelTest {
         userStorage = UserStorage(context)
         preferencesStorage = PreferencesStorage(context)
 
+        // DataStore 进程级共享：清掉前面测试类的偏好残留（sortType 影响列表顺序断言）
+        runBlocking {
+            preferencesStorage.setSortType(0) // 时间降序
+            preferencesStorage.setLayoutType(1) // 列表
+        }
+
         // 真 AuthInterceptor（动态 baseUrl + token），指向 MockWebServer
         val client = OkHttpClient.Builder().addInterceptor(AuthInterceptor(userStorage)).build()
         val retrofit = Retrofit.Builder()
@@ -92,6 +98,8 @@ class HomeViewModelTest {
         db.close()
     }
 
+    private val cipher = io.xlist.data.security.FakePasswordCipher()
+
     private fun listResponse(vararg names: String): MockResponse {
         val content = names.joinToString(",") {
             """{"name":"$it","type":1,"size":0,"modified":"2026-01-0${it.last()}T00:00:00Z"}"""
@@ -118,7 +126,7 @@ class HomeViewModelTest {
         server.enqueue(listResponse("a", "b", "c")) // fs/list
         insertServer()
 
-        val vm = HomeViewModel(repository, db.serverDao(), userStorage, preferencesStorage)
+        val vm = HomeViewModel(repository, db.serverDao(), userStorage, preferencesStorage, cipher)
         awaitUntil(5_000) { vm.uiState.value.objects.size == 3 }
 
         val state = vm.uiState.first()
@@ -138,7 +146,7 @@ class HomeViewModelTest {
         server.enqueue(listResponse("x"))
         insertServer()
 
-        val vm = HomeViewModel(repository, db.serverDao(), userStorage, preferencesStorage)
+        val vm = HomeViewModel(repository, db.serverDao(), userStorage, preferencesStorage, cipher)
         awaitUntil(5_000) { vm.uiState.value.objects.size == 1 }
 
         val state = vm.uiState.first()
@@ -153,7 +161,7 @@ class HomeViewModelTest {
         server.enqueue(MockResponse().setBody("""{"code":403,"message":"password required","data":null}"""))
         insertServer()
 
-        val vm = HomeViewModel(repository, db.serverDao(), userStorage, preferencesStorage)
+        val vm = HomeViewModel(repository, db.serverDao(), userStorage, preferencesStorage, cipher)
         awaitUntil(5_000) { vm.uiState.value.passwordRequired }
 
         val state = vm.uiState.first()
@@ -167,7 +175,7 @@ class HomeViewModelTest {
         server.enqueue(MockResponse().setBody("""{"code":200,"message":"success","data":{"id":1}}"""))
         server.enqueue(MockResponse().setBody("""{"code":403,"message":"password required","data":null}"""))
         insertServer()
-        val vm = HomeViewModel(repository, db.serverDao(), userStorage, preferencesStorage)
+        val vm = HomeViewModel(repository, db.serverDao(), userStorage, preferencesStorage, cipher)
         awaitUntil(5_000) { vm.uiState.value.passwordRequired }
         assertTrue(vm.uiState.value.passwordRequired)
 
@@ -187,9 +195,28 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun refreshKeepsListVisibleWhileLoading() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"code":200,"message":"success","data":{"id":1,"username":"u"}}""")) // me
+        server.enqueue(listResponse("a", "b")) // fs/list
+        insertServer()
+        val vm = HomeViewModel(repository, db.serverDao(), userStorage, preferencesStorage, cipher)
+        awaitUntil(5_000) { vm.uiState.value.objects.size == 2 }
+
+        // 刷新请求挂起（响应后补）：加载中列表不消失 —— 屏幕据此走「顶部小转圈」分支
+        vm.refresh()
+        awaitUntil(5_000) { vm.uiState.value.isLoading }
+        assertEquals(2, vm.uiState.value.objects.size)
+
+        server.enqueue(listResponse("a", "b")) // 挂起请求的响应
+        awaitUntil(5_000) { !vm.uiState.value.isLoading }
+        assertEquals(2, vm.uiState.value.objects.size)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
     fun noServerShowsEmptyState() = runBlocking {
         userStorage.setServerId(0) // DataStore 进程级单例，清掉前面测试的残留
-        val vm = HomeViewModel(repository, db.serverDao(), userStorage, preferencesStorage)
+        val vm = HomeViewModel(repository, db.serverDao(), userStorage, preferencesStorage, cipher)
         awaitUntil(5_000) { !vm.uiState.value.isLoading }
         val state = vm.uiState.first()
         assertEquals(0, state.serverId)
@@ -204,7 +231,7 @@ class HomeViewModelTest {
         userStorage.setServerId(0)
         server.enqueue(MockResponse().setBody("""{"code":200,"message":"success","data":{"id":1}}"""))
         server.enqueue(listResponse("n1"))
-        val vm = HomeViewModel(repository, db.serverDao(), userStorage, preferencesStorage)
+        val vm = HomeViewModel(repository, db.serverDao(), userStorage, preferencesStorage, cipher)
         awaitUntil(5_000) { !vm.uiState.value.isLoading } // bootstrap(0)：无服务器，直接空态
 
         vm.addServer(server.url("/").toString().dropLast(1), "u", "p")
@@ -221,6 +248,8 @@ class HomeViewModelTest {
         assertTrue(state.serverId > 0)
         assertEquals(1, state.objects.size)
         assertNotNull(db.serverDao().findServerById(state.serverId))
+        // 服务器密码落库为密文（明文不进 Room）
+        assertEquals("enc:p", db.serverDao().findServerById(state.serverId)?.password)
         vm.viewModelScope.cancel()
     }
 }

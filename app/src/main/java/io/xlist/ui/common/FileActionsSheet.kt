@@ -2,13 +2,13 @@ package io.xlist.ui.common
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DriveFileMove
-import androidx.compose.material.icons.filled.Star
+import io.xlist.ui.icons.Icons
+import io.xlist.ui.icons.Edit
+import io.xlist.ui.icons.InsertDriveFile
+import io.xlist.ui.icons.ContentCopy
+import io.xlist.ui.icons.Delete
+import io.xlist.ui.icons.DriveFileMove
+import io.xlist.ui.icons.Star
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem

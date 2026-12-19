@@ -90,6 +90,7 @@ class ImagePreviewViewModelTest {
         repository,
         db.recentDao(),
         userStorage,
+        io.xlist.data.repository.DownloadLinkBuilder(repository, userStorage),
     )
 
     @Test

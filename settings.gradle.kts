@@ -20,4 +20,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "xlist-compose"
-include(":app")
+include(":app", ":baselineprofile")

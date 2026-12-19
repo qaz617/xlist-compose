@@ -8,6 +8,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
 import kotlinx.coroutines.flow.Flow
 
 // ============ Entities（照翻 floor 版，表名/列名/索引逐字一致）============
@@ -264,7 +265,7 @@ interface ProgressDao {
         FavoriteEntity::class,
         PasswordManagerEntity::class,
     ],
-    exportSchema = false,
+    exportSchema = true, // schema JSON 导出到 app/schemas，迁移测试（MigrationTestHelper）的依据
 )
 abstract class XlistDatabase : RoomDatabase() {
     abstract fun serverDao(): ServerDao
@@ -276,5 +277,12 @@ abstract class XlistDatabase : RoomDatabase() {
 
     companion object {
         const val NAME = "xlist_database.db"
+
+        /**
+         * 正式迁移注册表：schema 每升一版必须新增 Migration_X_Y 并在
+         * androidTest 的 MigrationTestHelper 用例里验证（禁止 fallbackToDestructiveMigration）。
+         * version 3 是立项期冻结的初始 schema（照翻 floor 版），此前无历史版本可迁。
+         */
+        val MIGRATIONS: Array<Migration> = arrayOf()
     }
 }

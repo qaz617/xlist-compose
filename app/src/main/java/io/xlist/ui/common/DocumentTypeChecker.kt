@@ -25,10 +25,11 @@ object DocumentTypeChecker {
         return documentSupportTypes.contains(ext)
     }
 
-    /** Android 只支持代码和 pdf 预览（照搬 Flutter 版 GetPlatform.isAndroid 分支） */
+    /** Android 只支持代码和 pdf 预览（照搬 Flutter 版 GetPlatform.isAndroid 分支）。
+     *  md/html 必须显式算进来 —— isCode 排除它们，漏了会把 md 顶进视频播放器。 */
     fun isDocument(name: String, documentSupportTypes: Set<String> = PreviewTypes.DOCUMENT): Boolean {
         val ext = name.substringAfterLast('.', "").lowercase()
-        return isCode(name, documentSupportTypes) || ext == "pdf"
+        return isMarkdown(name) || isHtml(name) || isCode(name, documentSupportTypes) || ext == "pdf"
     }
 
     fun isPdf(name: String): Boolean =

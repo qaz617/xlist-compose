@@ -39,6 +39,7 @@ class ImagePreviewViewModel @Inject constructor(
     private val repository: AListRepository,
     private val recentDao: RecentDao,
     private val userStorage: UserStorage,
+    private val downloadLinkBuilder: io.xlist.data.repository.DownloadLinkBuilder,
 ) : ViewModel() {
 
     private val path: String = savedStateHandle["path"] ?: ""
@@ -61,7 +62,7 @@ class ImagePreviewViewModel @Inject constructor(
                 // 逐个取（队列只有当前一张 —— 完整队列待播放列表接入）
                 listOf(objectModel.rawUrl ?: "")
             } else {
-                listOf(downloadLink(path, objectModel))
+                listOf(downloadLinkBuilder.build(path, objectModel))
             }
 
             _uiState.update {
@@ -77,25 +78,6 @@ class ImagePreviewViewModel @Inject constructor(
         } catch (e: Exception) {
             _uiState.update { it.copy(isLoading = false, error = e.message ?: "加载失败") }
         }
-    }
-
-    /**
-     * AList /d 直链（照搬 Flutter 版 CommonUtils.getDownloadLink）：
-     * basePath + path + name 逐段 URL 编码，带 sign。
-     */
-    private suspend fun downloadLink(path: String, obj: ObjectModel): String {
-        val serverUrl = userStorage.currentServerUrl()
-        val basePath = runCatching { repository.me().basePath ?: "" }.getOrDefault("")
-
-        // Uri.encode：空格→%20（与 Flutter Uri.encodeComponent 一致；
-        // URLEncoder 会把空格变 '+'，AList 直链不认）
-        val encoded = buildString {
-            "$basePath$path${obj.name ?: ""}".split("/").forEach { seg ->
-                if (seg.isNotEmpty()) append("/").append(android.net.Uri.encode(seg))
-            }
-        }
-        val sign = if (!obj.sign.isNullOrEmpty()) "?sign=${obj.sign}" else ""
-        return "$serverUrl/d$encoded$sign"
     }
 
     private suspend fun addRecent(objectModel: ObjectModel) {

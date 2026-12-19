@@ -17,14 +17,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Refresh
+import io.xlist.ui.icons.Icons
+import io.xlist.ui.icons.ArrowBack
+import io.xlist.ui.icons.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,7 +56,7 @@ import io.xlist.ui.common.Formatters
 fun DetailRoute(
     onBack: () -> Unit,
     onOpenFolder: (path: String, name: String) -> Unit,
-    onOpenFile: (path: String, name: String, objectsJson: String) -> Unit,
+    onOpenFile: (path: String, name: String) -> Unit,
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -72,24 +70,12 @@ fun DetailRoute(
     var actionTarget by remember { mutableStateOf<io.xlist.data.api.ObjectModel?>(null) }
     var showRenameDialog by remember { mutableStateOf<String?>(null) } // 旧文件名
 
-    // 音频点击时带同目录队列（对应 Flutter 版 objects 参数）
-    val audioQueueJson = remember(uiState.objects) {
-        val audioFiles = uiState.objects.filter {
-            io.xlist.ui.common.FileTypeChecker.isAudio(it.name ?: "")
-        }
-        if (audioFiles.isEmpty()) "" else
-            io.xlist.data.api.NetworkDefaults.json.encodeToString(
-                kotlinx.serialization.builtins.ListSerializer(io.xlist.data.api.ObjectModel.serializer()),
-                audioFiles,
-            )
-    }
-
     DetailScreen(
         uiState = uiState,
         onBack = onBack,
         onRefresh = { viewModel.refresh() },
         onOpenFolder = onOpenFolder,
-        onOpenFile = { p, n -> onOpenFile(p, n, audioQueueJson) },
+        onOpenFile = onOpenFile,
         onLongPressFile = { actionTarget = it },
         showError = showError,
         onDismissError = { viewModel.clearError(); showError = null },
@@ -188,14 +174,16 @@ fun DetailScreen(
         val pullState = rememberPullToRefreshState()
         PullToRefreshBox(
             state = pullState,
-            isRefreshing = uiState.isLoading,
+            // 指示器互斥：有内容=刷新（顶部小转圈），无内容=首载（中央大转圈）
+            isRefreshing = uiState.isLoading && uiState.objects.isNotEmpty(),
             onRefresh = onRefresh,
             modifier = Modifier.padding(padding).fillMaxSize(),
         ) {
             when {
-                uiState.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
+                uiState.isLoading && uiState.objects.isEmpty() ->
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
                 uiState.objects.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("目录为空", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -250,7 +238,7 @@ private fun DetailListContent(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(8.dp),
         ) {
-            items(uiState.objects, key = { it.name ?: it.hashCode().toString() }) { obj ->
+            itemsIndexed(uiState.objects, key = { index, obj -> "${obj.name ?: ""}#$index" }) { _, obj ->
                 ObjectGridItem(
                     obj,
                     onClick = {
@@ -266,7 +254,7 @@ private fun DetailListContent(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(vertical = 4.dp),
         ) {
-            items(uiState.objects, key = { it.name ?: it.hashCode().toString() }) { obj ->
+            itemsIndexed(uiState.objects, key = { index, obj -> "${obj.name ?: ""}#$index" }) { _, obj ->
                 ObjectListItem(
                     obj,
                     onClick = {
@@ -290,12 +278,7 @@ private fun ObjectListItem(obj: ObjectModel, onClick: () -> Unit, onLongClick: (
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = if (obj.type == 1) Icons.Filled.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
-            contentDescription = null,
-            tint = if (obj.type == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-            modifier = Modifier.size(28.dp),
-        )
+        io.xlist.ui.common.FileIcon(obj, 28.dp)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -327,12 +310,7 @@ private fun ObjectGridItem(obj: ObjectModel, onClick: () -> Unit, onLongClick: (
             .padding(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            imageVector = if (obj.type == 1) Icons.Filled.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
-            contentDescription = null,
-            tint = if (obj.type == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-            modifier = Modifier.size(44.dp),
-        )
+        io.xlist.ui.common.FileIcon(obj, 44.dp)
         Spacer(Modifier.height(6.dp))
         Text(
             text = Formatters.fileName(obj.name ?: ""),

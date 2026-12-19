@@ -24,10 +24,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
 /**
- * 添加服务器对话框（对应 Flutter 版 AddServerBottomSheet，简化为 AlertDialog）。
+ * 添加/编辑服务器对话框（对应 Flutter 版 AddServerBottomSheet，简化为 AlertDialog）。
  *
  * 逻辑：填了用户名/密码 → 登录测试（含 2FA 402 二次输入）；
  * 只填 URL → 匿名测试（GET /api/me）。测试通过才允许保存。
+ * 编辑场景传 [title] 与 [initialUrl]/[initialUsername]/[initialPassword] 预填。
  */
 @Composable
 fun AddServerDialog(
@@ -36,10 +37,14 @@ fun AddServerDialog(
     onTest: (url: String, username: String, password: String, otp: String?) -> Unit,
     onSave: (url: String, username: String, password: String) -> Unit,
     onDismiss: () -> Unit,
+    title: String = "添加服务器",
+    initialUrl: String = "",
+    initialUsername: String = "",
+    initialPassword: String = "",
 ) {
-    var url by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf(initialUrl) }
+    var username by remember { mutableStateOf(initialUsername) }
+    var password by remember { mutableStateOf(initialPassword) }
     var otp by remember { mutableStateOf("") }
     var showOtp by remember { mutableStateOf(false) }
     var tested by remember { mutableStateOf(false) }
@@ -57,7 +62,7 @@ fun AddServerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("添加服务器") },
+        title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(

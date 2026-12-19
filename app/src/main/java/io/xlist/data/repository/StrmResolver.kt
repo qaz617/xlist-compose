@@ -2,6 +2,8 @@ package io.xlist.data.repository
 
 import io.xlist.data.api.ObjectModel
 import io.xlist.data.storage.UserStorage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import javax.inject.Inject
@@ -51,20 +53,23 @@ class StrmResolver @Inject constructor(
         if (!isStrm(name)) return rawUrl
         if (rawUrl.isEmpty()) throw IllegalStateException("strm 文件没有可读取地址")
 
-        val request = Request.Builder()
-            .url(rawUrl)
-            .apply { headersFor(obj, rawUrl).forEach { (k, v) -> header(k, v) } }
-            .build()
-        val response = okHttpClient.newCall(request).execute()
-        response.use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("strm 读取失败: HTTP ${resp.code}")
-            val content = (resp.body?.string() ?: "").replace("\uFEFF", "")
-            val line = content
-                .split(Regex("[\\r\\n]+"))
-                .map { it.trim() }
-                .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
-                ?: throw IllegalStateException("strm 内容为空或格式不正确")
-            return normalizeUrl(line)
+        // 阻塞网络必须下 IO 线程：主线程 execute() 真机抛 NetworkOnMainThreadException
+        return withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url(rawUrl)
+                .apply { headersFor(obj, rawUrl).forEach { (k, v) -> header(k, v) } }
+                .build()
+            val response = okHttpClient.newCall(request).execute()
+            response.use { resp ->
+                if (!resp.isSuccessful) throw IllegalStateException("strm 读取失败: HTTP ${resp.code}")
+                val content = (resp.body?.string() ?: "").replace("\uFEFF", "")
+                val line = content
+                    .split(Regex("[\\r\\n]+"))
+                    .map { it.trim() }
+                    .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+                    ?: throw IllegalStateException("strm 内容为空或格式不正确")
+                normalizeUrl(line)
+            }
         }
     }
 
