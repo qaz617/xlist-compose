@@ -66,11 +66,14 @@ jobs:
           fi
           echo "使用 $SDKMANAGER"
 
-          # android-37 是新增平台，镜像未必已接受其 license
+          # 注意包名：API 37 在仓库里叫 `platforms;android-37.0`（带 minor），
+          # 没有 `platforms;android-37`。AGP 的 compileSdk = 37 会正确解析到
+          # platforms/android-37.0，所以装这个就够。
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" --install "platforms;android-37" "build-tools;36.0.0" "platform-tools"
+          "$SDKMANAGER" --install "platforms;android-37.0" "build-tools;36.0.0" "platform-tools"
 
-          "$SDKMANAGER" --list_installed | grep -E "android-37|build-tools;36" || true
+          echo "--- 已安装 ---"
+          "$SDKMANAGER" --list_installed | grep -E "platforms;android-3|build-tools;36" || true
           echo "BUILD_TOOLS=$SDK_ROOT/build-tools/36.0.0" >> "$GITHUB_ENV"
 
       # setup-gradle 负责 ~/.gradle 的依赖与 build-cache 复用；
