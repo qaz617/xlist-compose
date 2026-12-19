@@ -1,5 +1,6 @@
 import java.util.Properties
 import java.io.FileInputStream
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
@@ -125,6 +126,16 @@ android {
     sourceSets {
         // 迁移测试（MigrationTestHelper）从 androidTest assets 读导出的 schema JSON
         getByName("androidTest").assets.srcDir("$projectDir/schemas")
+    }
+}
+
+// jvmTarget 必须和 compileOptions 的 17 一致。
+// 不写的话 Kotlin 会跟随运行 Gradle 的 JDK（CI 上是 21），
+// 而 Java 任务固定 17，AGP 直接报
+// "Inconsistent JVM-target compatibility detected"（本机 JDK 17 恰好一致，所以本地不报）。
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
