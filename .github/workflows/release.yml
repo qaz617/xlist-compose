@@ -71,8 +71,18 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       # ---- 版本号：从 tag 派生 ----
-      # v1.2.3 → 1.2.3 / 10203（major*10000 + minor*100 + patch）
-      # 手动触发时用输入值，缺省 0.0.0-preview.N 便于区分“非正式发版”
+      # versionCode = (major*10000 + minor*100 + patch) * 100 + 阶段
+      #
+      # 阶段位按「预发布阶段 + 序号」编码，保证 v0.1.0-beta.2 < v0.1.0-rc.1 < v0.1.0：
+      #     alpha.N → 1..32     beta.N → 34..65     rc.N → 67..98     正式版 → 99
+      #   （序号上限 32，超出截断；无名后缀如 -beta 按第 1 个）
+      #
+      # 例：v0.1.0-beta.1 → 10034、v0.1.0-rc.1 → 10067、v0.1.0 → 10099
+      #
+      # 为什么必须有阶段位：预发布与其正式版若同码，v0.1.0 就装不到
+      # v0.1.0-beta.1 上（同 versionCode 视为已安装）；而 beta→rc 这类
+      # 阶段推进若不升码，rc 也覆盖不了 beta。整条链必须严格单调递增。
+      # 上限：major ≤ 2097（保证 versionCode < 2100000000 的 int 约束）。
       - name: 解析版本号
         id: version
         run: |
@@ -85,16 +95,46 @@ jobs:
             RAW="0.0.0-preview.$GITHUB_RUN_NUMBER"
           fi
 
-          # 只对「纯 x.y.z」派生 versionCode；带后缀（-beta 等）用 run number，
-          # 否则 0.0.0-preview.7 会算出 0，而 Android 要求 versionCode ≥ 1。
-          if [[ "$RAW" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            CODE=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))
+          if [[ "$RAW" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+            MAJOR=$((10#${BASH_REMATCH[1]}))
+            MINOR=$((10#${BASH_REMATCH[2]}))
+            PATCH=$((10#${BASH_REMATCH[3]}))
+            BASE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+
+            if [[ "$RAW" == *-* ]]; then
+              # 阶段前缀决定区间基址，后缀序号落在区间内
+              case "$RAW" in
+                *-alpha*) OFFSET=1  ;;
+                *-beta*)  OFFSET=34 ;;
+                *-rc*)    OFFSET=67 ;;
+                *)        OFFSET=1  ;;   # 其它后缀（-preview 等）与 alpha 同档
+              esac
+              if [[ "$RAW" =~ \.([0-9]+)$ ]]; then
+                N=$((10#${BASH_REMATCH[1]}))
+              else
+                N=1                        # 形如 -beta 无序号
+              fi
+              # 每档 32 个序号，上限 32 保证不越到下一档
+              if [[ "$N" -gt 32 ]]; then N=32; fi
+              if [[ "$N" -lt 1 ]]; then N=1; fi
+              STAGE=$(( OFFSET + N - 1 ))
+            else
+              STAGE=99                     # 正式版
+            fi
+
+            CODE=$(( BASE * 100 + STAGE ))
           else
+            # 完全不合规的版本号（如手填 "latest"）：用 run number 兜底，
+            # 保证 versionCode ≥ 1（Android 硬性要求）
             CODE=$GITHUB_RUN_NUMBER
           fi
-          # 兜底：拿到 0 说明版本号里三段全是 0，退回 run number
+
           if [[ "$CODE" -eq 0 ]]; then
             CODE=$GITHUB_RUN_NUMBER
+          fi
+          if [[ "$CODE" -ge 2100000000 ]]; then
+            echo "::error::versionCode=$CODE 超出 Android 上限（major 需 ≤ 2097）"
+            exit 1
           fi
 
           echo "name=$RAW"  >> "$GITHUB_OUTPUT"
