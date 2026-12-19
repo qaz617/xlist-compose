@@ -31,31 +31,52 @@ jobs:
 
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       # 只装 JDK 21：编译 target 是 17（sourceCompatibility），JDK 21 完全能编；
       # 单测也用它（Robolectric SDK 36 的下限）。少装一个 JDK 省一半 setup 时间。
       - name: 安装 JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
-      # compileSdk = 37 不在 runner 预装列表里，需要显式装平台与 build-tools。
-      # 不装的话 AGP 会尝试自动下载，而 CI 上 licenses 未必已被接受。
-      - name: 安装 Android SDK
-        uses: android-actions/setup-android@v3
-
+      # runner 镜像自带 Android SDK（/usr/local/lib/android/sdk），不需要
+      # android-actions/setup-android —— 它 v3 会执行 `sdkmanager tools`，
+      # 而 tools 包已从 SDK 仓库移除，必然报 "Failed to find package 'tools'"。
       - name: 安装 SDK 平台与构建工具
         run: |
-          sdkmanager --install "platforms;android-37" "build-tools;36.0.0" "platform-tools"
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "SDK_ROOT=$SDK_ROOT"
+
+          # 必须用 cmdline-tools/latest/bin 下的二进制：
+          # cmdline-tools/bin/sdkmanager 只是包装脚本，没有 source.properties，
+          # 会报 "Could not determine SDK root"。
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            # 兜底：找任何 <版本>/bin/sdkmanager（排除上面那个包装层）
+            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -mindepth 3 -maxdepth 3 \
+                           -name sdkmanager -type f -perm -u+x 2>/dev/null | sort -V | tail -1)
+          fi
+          if [ -z "${SDKMANAGER:-}" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::找不到可用的 sdkmanager（SDK_ROOT=$SDK_ROOT）"
+            ls -la "$SDK_ROOT/cmdline-tools" 2>/dev/null || true
+            exit 1
+          fi
+          echo "使用 $SDKMANAGER"
+
+          # android-37 是新增平台，镜像未必已接受其 license
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install "platforms;android-37" "build-tools;36.0.0" "platform-tools"
+
+          "$SDKMANAGER" --list_installed | grep -E "android-37|build-tools;36" || true
+          echo "BUILD_TOOLS=$SDK_ROOT/build-tools/36.0.0" >> "$GITHUB_ENV"
 
       # setup-gradle 负责 ~/.gradle 的依赖与 build-cache 复用；
       # 比手写 actions/cache 更懂 Gradle 的增量语义。
       - name: 配置 Gradle 缓存
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
@@ -74,7 +95,7 @@ jobs:
       # 产物即使测试失败也传（失败时更需要 APK 复现）
       - name: 上传 debug APK
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: xlist-compose-debug-${{ github.sha }}
           path: app/build/outputs/apk/debug/*.apk
@@ -83,7 +104,7 @@ jobs:
 
       - name: 上传单测报告
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: test-report-${{ github.sha }}
           path: |
@@ -94,7 +115,7 @@ jobs:
 
       - name: 上传 Lint 报告
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: lint-report-${{ github.sha }}
           path: app/build/reports/lint-results-debug.html
