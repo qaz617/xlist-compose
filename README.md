@@ -37,7 +37,13 @@ AGP 9.1.0 / Kotlin 2.4.0 / Gradle 9.3.1。单测需 JDK 21+（Robolectric 跑 SD
 ./gradlew :app:testDebugUnitTest
 ```
 
-发版与 CI 见 [.github/README.md](.github/README.md)。
+发版：打 tag 推送即可，workflow 会跑单测、签名、校验版本号并发布 GitHub Release。
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+`versionCode` 由 tag 自动派生：`(major*10000 + minor*100 + patch) * 100 + 阶段`，阶段位让预发布与正式版严格递增（`beta.1` = 34、`rc.1` = 67、正式版 = 99），保证能逐级覆盖安装。签名密钥从仓库 Secrets 读取（`ANDROID_KEYSTORE_BASE64` 等 4 项），缺失时 release 只编译不签名、不阻塞 CI。
 
 ## 结构
 
