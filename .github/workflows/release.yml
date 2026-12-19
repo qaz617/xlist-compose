@@ -1,0 +1,199 @@
+name: Release
+
+# 打 tag（v1.2.3）或手动触发时：构建**签名** release APK 并发布到 GitHub Releases。
+# 版本号从 tag 派生：v1.2.3 → versionName=1.2.3, versionCode=10203
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（形如 1.2.3；留空则用 v-preview 占位，不会覆盖正式 tag 发布）'
+        required: false
+        type: string
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
+
+permissions:
+  # 创建 Release 需要写权限（GITHUB_TOKEN 默认只读）
+  contents: write
+
+jobs:
+  release:
+    name: 构建签名 APK 并发布
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 安装 Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: 安装 SDK 平台与构建工具
+        run: sdkmanager --install "platforms;android-37" "build-tools;36.0.0" "platform-tools"
+
+      - name: 配置 Gradle 缓存
+        uses: gradle/actions/setup-gradle@v4
+
+      # ---- 版本号：从 tag 派生 ----
+      # v1.2.3 → 1.2.3 / 10203（major*10000 + minor*100 + patch）
+      # 手动触发时用输入值，缺省 0.0.0-preview.N 便于区分“非正式发版”
+      - name: 解析版本号
+        id: version
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            RAW="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            RAW="${{ inputs.version }}"
+          else
+            RAW="0.0.0-preview.$GITHUB_RUN_NUMBER"
+          fi
+
+          # 只对「纯 x.y.z」派生 versionCode；带后缀（-beta 等）用 run number，
+          # 否则 0.0.0-preview.7 会算出 0，而 Android 要求 versionCode ≥ 1。
+          if [[ "$RAW" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            CODE=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))
+          else
+            CODE=$GITHUB_RUN_NUMBER
+          fi
+          # 兜底：拿到 0 说明版本号里三段全是 0，退回 run number
+          if [[ "$CODE" -eq 0 ]]; then
+            CODE=$GITHUB_RUN_NUMBER
+          fi
+
+          echo "name=$RAW"  >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "版本: $RAW ($CODE)"
+
+      # ---- 签名材料：从 Secrets 还原到 RUNNER_TEMP ----
+      # 仓库里不能放 keystore；build.gradle.kts 读 XLIST_KEYSTORE_* 环境变量。
+      - name: 还原签名密钥
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${KEYSTORE_BASE64:-}" ]]; then
+            echo "::error::缺少 secret ANDROID_KEYSTORE_BASE64，无法签 release"
+            echo "生成方式：base64 -i xlist-release.jks | pbcopy（macOS）后粘进仓库 Secrets"
+            exit 1
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          # 用 printf 而非 echo：echo 在某些 shell 下会给长字符串加换行，
+          # base64 --decode 遇到行尾多余字节会报错
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          # 校验还原出来的确实是 JKS/PKCS12（防止粘贴时被截断）
+          file "$KEYSTORE_PATH"
+          if ! keytool -list -keystore "$KEYSTORE_PATH" \
+                 -storepass "${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" > /dev/null 2>&1; then
+            echo "::error::还原的 keystore 无法打开，检查 ANDROID_KEYSTORE_BASE64 是否完整、口令是否正确"
+            exit 1
+          fi
+          echo "XLIST_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          ls -l "$KEYSTORE_PATH"
+
+      - name: 单元测试
+        env:
+          TEST_JAVA_VERSION: '21'
+        run: ./gradlew :app:testDebugUnitTest -PtestJavaVersion=$TEST_JAVA_VERSION --stacktrace
+
+      - name: 构建签名 release APK
+        env:
+          XLIST_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          XLIST_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          XLIST_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleRelease \
+            -PappVersionName="${{ steps.version.outputs.name }}" \
+            -PappVersionCode="${{ steps.version.outputs.code }}" \
+            --stacktrace
+
+      # 签名校验：没签上就发出去是最难发现的坑（用户装了报“应用未安装”）
+      - name: 校验签名与版本号
+        run: |
+          set -euo pipefail
+          # ubuntu-latest 上 ANDROID_HOME 由 setup-android 写入，但 set -u 下
+          # 若为空会直接崩，所以显式兜底
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS="$SDK/build-tools/36.0.0"
+
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          echo "APK: $APK"
+
+          # apksigner verify 在未签名时会非 0 退出，配合 set -e 正好中断发布
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+
+          # 双重校验：badging 里 versionName / versionCode 必须等于解析出的值。
+          # 注意不能用 `| head -1` —— set -o pipefail 下 aapt2 收到 SIGPIPE
+          # 会让整步以 141 失败（假报错）。直接 grep 全量输出即可。
+          BADGING=$("$BUILD_TOOLS/aapt2" dump badging "$APK")
+          grep -m1 '^package:' <<< "$BADGING" || true
+
+          if ! grep -q "versionName='${{ steps.version.outputs.name }}'" <<< "$BADGING"; then
+            echo "::error::APK versionName 与期望版本 ${{ steps.version.outputs.name }} 不一致"
+            exit 1
+          fi
+          if ! grep -q "versionCode='${{ steps.version.outputs.code }}'" <<< "$BADGING"; then
+            echo "::error::APK versionCode 与期望值 ${{ steps.version.outputs.code }} 不一致"
+            exit 1
+          fi
+          echo "签名与版本号校验通过"
+
+      - name: 重命名产物
+        id: apk
+        run: |
+          set -euo pipefail
+          SRC=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          OUT="xlist-compose-${{ steps.version.outputs.name }}-release.apk"
+          cp "$SRC" "$OUT"
+          echo "path=$OUT" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT"
+
+      - name: 上传构建产物（即使发布失败也留档）
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apk-${{ steps.version.outputs.name }}
+          path: ${{ steps.apk.outputs.path }}
+          retention-days: 30
+
+      # ---- 发布到 GitHub Releases ----
+      # tag 推送才发布；手动触发只留 artifact，避免误建 Release。
+      - name: 创建 GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.apk.outputs.path }}
+          name: ${{ steps.version.outputs.name }}
+          tag_name: ${{ github.ref_name }}
+          draft: false
+          prerelease: ${{ contains(steps.version.outputs.name, '-') }}
+          generate_release_notes: true
+          body: |
+            ## xlist-compose ${{ steps.version.outputs.name }}
+
+            - versionCode: `${{ steps.version.outputs.code }}`
+            - 提交: `${{ github.sha }}`
+            - 最低系统版本: Android 7.0（API 24）
+
+            ### 安装
+            ```bash
+            adb install -r ${{ steps.apk.outputs.path }}
+            ```
+            与上一版签名相同，可直接覆盖安装（保留本地数据）。
+
+      - name: 清理签名材料
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
